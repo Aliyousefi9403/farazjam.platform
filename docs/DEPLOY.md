@@ -41,8 +41,31 @@ In **Settings → Users**:
 
 Cheap Android phones: install **Fully Kiosk Browser** (or use Android *App pinning*: Settings → Security → Pin app), start URL `http://192.168.1.160:8000`, log in once with the station user. The session stays logged in. Unlocking a phone is done by an admin (change the user in Settings).
 
-## 4. Labels
-Office → order → **چاپ برچسب‌ها** prints 60×40 mm QR labels from the browser on the label printer (set the paper size in the printer driver once). The cutting operator sticks them on as pieces come off the table, using the cutting list printed from the batch.
+## 4. Label printer (office / platform PC, never the cutting PC)
+1. Install the printer's Windows driver on the PC that will print (the platform PC or an office PC). Connect by USB or network.
+2. In the driver: *Printing Preferences → Page/Stock*: create a paper size **60 × 40 mm** (or your roll size), gap/black-mark as on the roll, darkness medium.
+3. If your roll is not 60×40, set `label_width_mm` / `label_height_mm` in `config.json` to match and restart.
+4. Test: open any order → **چاپ برچسب‌ها** → print. In Chrome's print dialog choose the label printer, *More settings → Margins: None, Scale: Default*, untick *Headers and footers*. Chrome remembers this.
+5. One label per page should come out with a sharp QR. Scan it with a station phone to check.
+Labels for a whole cutting batch: batch page → **چاپ برچسب‌ها** (sorted biggest first, so they come out in the same order the operator cuts).
+
+## 4b. Cutting machine: orders go in without typing sizes
+Nothing is installed on the cutting PC. Two ways, try A first:
+
+**A. USB QR scanner "types" the orders into Opty-Way** (works with any Opty-Way)
+1. Buy a **2D** USB barcode scanner that can read screens (any 2D imager; Honeywell / Zebra / Datalogic or a good Chinese 2D model). In its manual find the setting that sends **Tab and Enter** from QR content ("function key / control character output"), usually by scanning a setup barcode once.
+2. Plug it into the cutting PC. It works as a keyboard on Windows XP with no driver.
+3. On the cutting PC make sure the keyboard language is **EN** (Alt+Shift), otherwise digits come out wrong.
+4. Platform → Settings → **دستگاه برش (اپتی‌وی)**: open Notepad on the cutting PC, scan the test QR. You should see `1250⇥800⇥1⇥TEST-01` and a new line.
+5. Open Opty-Way → new order → click the first **width** cell. Scan the test QR again. See where each value lands. If the column order or units differ, change the template in Settings (e.g. `{h}{TAB}{w}{TAB}{qty}{ENTER}`, or units cm) until one scan makes one correct row.
+6. Daily use: office creates the cutting batch → **⌨ ارسال به دستگاه برش**. Either print the QR sheet or open the same page on a phone (one big QR at a time, "بعدی" after each scan). The operator scans 1, 2, 3… and then runs Opty-Way's optimisation as usual.
+   - Mode "هر قطعه یک ردیف" puts our piece code (e.g. 1026-03) in Opty-Way's **Label** field, so Opty-Way's own label printing (Orders → Label, Ctrl+L) can print our code on each piece in cutting order.
+
+**B. Import file** (only if Opty-Way's order import exists in your licence)
+1. Check Opty-Way's menus for *Import / Importa / ASCII / Excel* under File or Orders, or ask the vendor: "Does our Opty-Way 6.2 licence include importing orders from a text/CSV file, and what is the file format?"
+2. Put that format into Settings (file row template, separator, extension, encoding).
+3. Make a folder `C:\farazjam-platform\optyway` on the platform PC, share it read-only on the LAN, and enter it as **پوشه مشترک** in Settings.
+4. Batch page → **⌨ ارسال به دستگاه برش → 📂 نوشتن در پوشه مشترک**. On the cutting PC Opty-Way imports `\\PLATFORM-PC\optyway\FJ0012.txt`. (Or download the file and carry it on a USB stick.)
 
 ## 5. Your laptop as the "brain" (now)
 1. Settings → **کلیدهای دسترسی عامل‌های هوشمند** → create a key, scope *suggest*. Copy it (shown once).

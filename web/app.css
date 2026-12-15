@@ -409,6 +409,18 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .sheet-print .huge { font-size: 15pt; font-weight: 800; direction: ltr; }
 .sheet-print .check-box { width: 14px; height: 14px; border: 1.5px solid #000; display: inline-block; }
 
+.opty-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6mm 4mm; margin-top: 8px; }
+.opty-cell { border: 1px solid #999; border-radius: 2mm; padding: 2mm; text-align: center; break-inside: avoid; position: relative; }
+.opty-cell .qr { width: 100%; max-width: 38mm; height: auto; }
+.opty-n { position: absolute; top: 1mm; right: 2mm; font-weight: 800; font-size: 13pt; }
+.opty-txt { font-size: 9pt; font-weight: 700; }
+.opty-help { font-size: 10pt; margin: 6px 18px; }
+.opty-one { text-align: center; }
+.opty-one .qr { width: min(300px, 80vw); height: auto; }
+.opty-count { font-weight: 800; font-size: 18px; margin: 8px 0; }
+.opty-rows bdi, .opty-txt bdi { font-feature-settings: normal; font-family: Tahoma, Arial, sans-serif; }
+.opty-rows { font-size: 18px; font-weight: 700; margin-top: 8px; }
+
 @media print {
   body { background: #fff !important; }
   .side, .topbar, .tabbar, .print-toolbar, .demo-ribbon, .toasts, .no-print { display: none !important; }

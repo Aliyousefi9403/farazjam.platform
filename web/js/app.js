@@ -39,6 +39,7 @@ const ROUTES = [
   [/^\/insights$/, 'insights', 'هوش تولید'],
   [/^\/print\/labels$/, 'print-labels', 'چاپ برچسب'],
   [/^\/print\/cutting\/(\d+)$/, 'print-cutting', 'لیست برش'],
+  [/^\/print\/opty\/(\d+)$/, 'print-opty', 'ورود به دستگاه برش'],
   [/^\/print\/delivery\/(\d+)$/, 'print-delivery', 'برگه بارگیری'],
 ];
 

@@ -46,7 +46,9 @@ Any always-on Windows PC on the LAN. **Not the cutting-machine PC.** Preferably 
 - Cutting batch page: *fill suggestions*, i.e. other queued pieces of the same glass that fit on the sheets already being cut (less waste), plus the reusable offcuts left over.
 - `agents/`: production, sales, finance and marketing agents that run on a laptop or GPU PC with a read-only key. They only draft. See `agents/README.md`.
 
-Deploy steps: **docs/DEPLOY.md**. Cameras/ML plan: **docs/CAMERAS.md**.
+- **Cutting machine**: batch page → *ارسال به دستگاه برش*: QR codes that a USB scanner on the cutting PC types straight into Opty-Way, or an import file. Nothing is installed on the cutting PC.
+
+Deploy steps: **docs/DEPLOY.md**. Cameras/ML plan: **docs/CAMERAS.md**. Marketing plan: **docs/MARKETING.md**.
 
 ## For developers
 See `CLAUDE.md`. Run the tests with: `python -m unittest discover -s tests -v`

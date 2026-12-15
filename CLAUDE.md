@@ -17,6 +17,7 @@ Production tracking for a tempered-glass factory in Tehran (Faraz Jam). The UI i
 - `app/auth.py`: PBKDF2 PINs, session tokens (only sha256 stored), login throttle, agent API keys (`fjk_…`, `Authorization: Bearer`). A key acts as role office, **GET only**, plus `POST /api/suggestions` when its scope is `suggest`.
 - Station lock: `users.station`. A locked user can scan or use the furnace only for that stage (`_check_station` in server.py), and the UI goes into kiosk mode.
 - `app/packing.py`: shelf-based sheet estimate (an estimate only; the real optimisation is Opty-Way's). Each sheet also lists `leftovers` (reusable offcut rectangles ≥ 300 mm).
+- `app/optyway.py`: bridge to Opty-Way on the cutting PC without installing anything there. (1) keyboard-wedge QR codes: a USB scanner on the cutting PC types each row (`{w}{TAB}{h}{TAB}{qty}{TAB}{label}{ENTER}`, template editable in Settings, stored in `meta.optyway`); (2) an import text file with a configurable layout, downloadable or written to a shared folder. UI: `#/print/opty/{batch}`.
 - `app/insights.py`: the smart layer, computed from `piece_events`: stage durations, order ETA forecast and at-risk flag, fill suggestions for a batch, queue yield, customers, breakage, Persian daily brief. `run_rules()` (hourly from `run.py`) writes deduped items into `suggestions`.
 - `app/server.py`: `ThreadingHTTPServer`, `@route(method, pattern, role, write)` decorators, JSON errors, static files with ETag, CSRF via the `X-FJ-Client: 1` header, session cookie `fj_session`.
 - `app/seed.py`: demo data generated through the domain functions with a moved clock (`domain.CLOCK`).
@@ -41,7 +42,8 @@ Production tracking for a tempered-glass factory in Tehran (Faraz Jam). The UI i
 - Demo: `python run.py --demo --port 8000`. Real: `python run.py`.
 
 ## Roadmap (next phases)
-1. Opty-Way import: if Opty-Way 6.2 can import order files, write each cutting batch as an import file into a shared folder. The CSV export at `/api/cutting/batches/{id}/csv` is the starting point.
+1. Opty-Way: confirm the real grid column order and import format on site and set them in Settings (`app/optyway.py`). See docs/DEPLOY.md §4b.
 2. Read-only Sepidar connector (customers, invoices) on a separate read-only SQL login.
 3. Cameras (NVR) in the app; ML on a GPU PC; a plate-reading gate (standalone ANPR camera + relay). See `docs/CAMERAS.md`.
-4. Outbound VPN to the owner's PC in London; local LLM agents that **draft only** (a human approves anything outward; agents never move money).
+4. Marketing: leads module, site-board OCR, outbox (email/Bale/Telegram), ready-to-post queue. See `docs/MARKETING.md`. Instagram/WhatsApp stay one tap (no Meta business APIs or unofficial bots).
+5. Outbound VPN to the owner's PC in London; local LLM agents that **draft only** (a human approves anything outward; agents never move money).

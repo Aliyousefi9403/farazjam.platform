@@ -24,7 +24,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from . import admin, auth, domain, insights
+from . import admin, auth, domain, insights, optyway
 from .db import Database
 
 log = logging.getLogger("farazjam.http")
@@ -411,6 +411,48 @@ def api_batch_csv(req):
                     " / ".join(s["customers"])])
     body = ("﻿" + buf.getvalue()).encode("utf-8")  # BOM so Excel shows Persian correctly
     return Raw(body, "text/csv; charset=utf-8", "cut-batch-%d.csv" % b["batch_no"])
+
+
+@route("GET", "/api/cutting/batches/{id}/optyway", role="office")
+def api_batch_optyway(req):
+    with req.db.read() as conn:
+        b = domain.batch_detail(conn, req.cfg, req.int_param("id"))
+        s = optyway.load_settings(conn)
+    return {"batch_no": b["batch_no"], "thickness": b["thickness"], "glass_type": b["glass_type"],
+            "status": b["status"], "settings": s, "codes": optyway.key_codes(b, s),
+            "file_name": optyway.file_name(b, s),
+            "file_preview": optyway.file_bytes(b, s).decode(s["file_encoding"], errors="replace")}
+
+
+@route("GET", "/api/cutting/batches/{id}/optyway/file", role="office")
+def api_batch_optyway_file(req):
+    with req.db.read() as conn:
+        b = domain.batch_detail(conn, req.cfg, req.int_param("id"))
+        s = optyway.load_settings(conn)
+    return Raw(optyway.file_bytes(b, s), "text/plain", optyway.file_name(b, s))
+
+
+@route("POST", "/api/cutting/batches/{id}/optyway/send", role="office")
+def api_batch_optyway_send(req):
+    with req.db.read() as conn:
+        b = domain.batch_detail(conn, req.cfg, req.int_param("id"))
+        s = optyway.load_settings(conn)
+    path = optyway.write_file(b, s)
+    log.info("optyway file written: %s", path)
+    return {"ok": True, "path": path}
+
+
+@route("GET", "/api/optyway/settings", role="office")
+def api_optyway_settings(req):
+    with req.db.read() as conn:
+        return {"settings": optyway.load_settings(conn), "defaults": optyway.DEFAULTS,
+                "encodings": list(optyway.ENCODINGS)}
+
+
+@route("POST", "/api/optyway/settings", role="admin", write=True)
+def api_optyway_settings_save(req):
+    with req.db.write() as conn:
+        return {"settings": optyway.save_settings(conn, req.json())}
 
 
 # --------------------------------------------------------------------------- #

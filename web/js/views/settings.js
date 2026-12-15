@@ -1,4 +1,4 @@
-import { api, h, clear, num, fa, go, toast, promptDialog, state, hasRole, ago, when, toLatin } from '../core.js';
+import { api, h, clear, num, fa, go, toast, promptDialog, state, hasRole, ago, when, toLatin, qrSvg } from '../core.js';
 
 export default async function settings() {
   const el = h('div', { class: 'stack' });
@@ -98,6 +98,39 @@ export default async function settings() {
           h('b', { style: { flex: 1 } }, t.name), h('span', { class: 'badge' }, t.scope === 'read' ? 'فقط خواندن' : 'خواندن + پیشنهاد'),
           h('span', { class: 'muted small' }, t.last_used ? 'آخرین استفاده ' + ago(t.last_used) : 'استفاده نشده'),
           t.active ? h('button', { class: 'btn ghost sm', onclick: async () => { await api('/api/admin/tokens/' + t.id + '/revoke', { method: 'POST' }); load(); } }, 'باطل') : h('span', { class: 'muted small' }, 'باطل شده')))) : null));
+
+      const ow = (await api('/api/optyway/settings')).settings;
+      const sample = { w: 1250, h: 800, qty: 1, label: 'TEST-01', order: '1001', customer: '', thickness: 6, glass: '', n: 1 };
+      const fmt = mm => { let v = ow.units === 'cm' ? mm / 10 : mm; return String(Math.round(v * 10) / 10).replace('.', ow.decimal_sep); };
+      const renderRow = (t, keys) => t.replace(/\{([A-Za-z]+)\}/g, (m, k) => k === 'TAB' ? '\t' : k === 'ENTER' ? (keys ? '\r' : '⏎') : (k === 'w' || k === 'h') ? fmt(sample[k]) : String(sample[k] ?? ''));
+      const testPayload = renderRow(ow.key_row, true).repeat(1);
+      el.appendChild(h('div', { class: 'card' },
+        h('div', { class: 'card-h' }, h('h3', null, 'دستگاه برش (اپتی‌وی)'), h('button', { class: 'btn sm', onclick: async () => {
+          const r = await promptDialog('تنظیم ورود سفارش به اپتی‌وی', [
+            { name: 'mode', label: 'ردیف‌ها', value: ow.mode, options: [{ value: 'pieces', label: 'هر قطعه یک ردیف (کد قطعه در Label)' }, { value: 'sizes', label: 'هر اندازه یک ردیف با تعداد' }] },
+            { name: 'units', label: 'واحد اندازه در اپتی‌وی', value: ow.units, options: [{ value: 'mm', label: 'میلی‌متر' }, { value: 'cm', label: 'سانتی‌متر' }] },
+            { name: 'decimal_sep', label: 'جداکننده اعشار', value: ow.decimal_sep, options: ['.', ','] },
+            { name: 'key_row', label: 'الگوی تایپ با اسکنر', value: ow.key_row },
+            { name: 'rows_per_qr', label: 'چند ردیف در هر QR', value: String(ow.rows_per_qr), inputmode: 'numeric' },
+            { name: 'file_header', label: 'سطر اول فایل (اختیاری)', value: ow.file_header },
+            { name: 'file_row', label: 'الگوی هر سطر فایل', value: ow.file_row },
+            { name: 'file_ext', label: 'پسوند فایل', value: ow.file_ext },
+            { name: 'file_encoding', label: 'کدگذاری فایل', value: ow.file_encoding, options: ['cp1252', 'ascii', 'utf-8', 'utf-8-sig', 'cp1256'] },
+            { name: 'file_dir', label: 'پوشه مشترک روی این کامپیوتر (اختیاری)', value: ow.file_dir, placeholder: 'C:\\farazjam-platform\\optyway' }]);
+          if (!r) return;
+          try { await api('/api/optyway/settings', { method: 'POST', body: r }); toast('ذخیره شد', 'success'); load(); } catch (e) { toast(e.message, 'error'); }
+        } }, 'ویرایش')),
+        h('p', { class: 'muted small' }, 'اسکنر QR که به کامپیوتر دستگاه برش وصل است مثل کیبورد تایپ می‌کند. هر کد در صفحه «ارسال به دستگاه برش» یک ردیف سفارش را با Tab و Enter در جدول اپتی‌وی می‌نویسد. نشانه‌ها: ',
+          h('span', { class: 'ltr' }, '{w} {h} {qty} {label} {order} {n} {TAB} {ENTER}')),
+        h('div', { class: 'row', style: { alignItems: 'flex-start', gap: '16px', flexWrap: 'wrap' } },
+          h('div', { style: { textAlign: 'center' } }, qrSvg(testPayload, 140), h('div', { class: 'small muted' }, 'کد آزمایشی')),
+          h('div', { class: 'small', style: { flex: 1, minWidth: '220px' } },
+            h('div', null, 'الگوی اسکنر: ', h('b', { class: 'ltr' }, ow.key_row)),
+            h('div', null, 'خروجی نمونه: ', h('bdi', { dir: 'ltr', style: { fontWeight: 700, fontFeatureSettings: 'normal', fontFamily: 'Tahoma, Arial, sans-serif' } }, renderRow(ow.key_row, false).replace(/\t/g, ' ⇥ '))),
+            h('div', null, 'واحد: ', ow.units === 'cm' ? 'سانتی‌متر' : 'میلی‌متر', ' · ', ow.mode === 'pieces' ? 'هر قطعه یک ردیف' : 'هر اندازه یک ردیف'),
+            h('div', null, 'فایل: ', h('b', { class: 'ltr' }, ow.file_row), ' ', h('span', { class: 'ltr muted' }, ow.file_ext + ' · ' + ow.file_encoding)),
+            h('div', null, 'پوشه: ', ow.file_dir ? h('b', { class: 'ltr' }, ow.file_dir) : 'تعیین نشده'),
+            h('p', { class: 'muted' }, 'آزمایش: Notepad را روی کامپیوتر دستگاه برش باز کنید و کد آزمایشی را اسکن کنید. باید همان «خروجی نمونه» بالا را ببینید (⇥ یعنی Tab، ⏎ یعنی رفتن به خط بعد).')))));
 
       el.appendChild(h('div', { class: 'card' },
         h('div', { class: 'card-h' }, h('h3', null, 'پشتیبان‌گیری'), h('button', { class: 'btn sm', onclick: async () => {

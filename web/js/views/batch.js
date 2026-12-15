@@ -58,6 +58,7 @@ export default async function batch({ params, setTitle }) {
         h('div', null, h('div', { class: 'row' }, h('h1', null, 'برنامه برش ' + fa(b.batch_no)), statusBadge),
           h('div', { style: { fontSize: '18px', fontWeight: 700 } }, fa(b.thickness) + ' میل ' + b.glass_type)),
         h('div', { class: 'row' },
+          h('button', { class: 'btn primary', onclick: () => go('#/print/opty/' + id) }, '⌨ ارسال به دستگاه برش'),
           h('button', { class: 'btn', onclick: () => go('#/print/cutting/' + id) }, '🖨 لیست برش برای اپراتور'),
           h('button', { class: 'btn', onclick: () => go('#/print/labels?batch=' + id) }, '🏷 چاپ برچسب‌ها'),
           h('a', { class: 'btn ghost', href: '/api/cutting/batches/' + id + '/csv', download: '' }, 'CSV'),

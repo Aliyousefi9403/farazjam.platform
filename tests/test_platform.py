@@ -13,7 +13,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from app import admin, auth, domain, insights, packing  # noqa: E402
+from app import admin, optyway, auth, domain, insights, packing  # noqa: E402
 from app.config import load_config  # noqa: E402
 from app.db import Database, utcnow  # noqa: E402
 from app.server import App, make_server  # noqa: E402
@@ -192,6 +192,48 @@ class DomainTests(unittest.TestCase):
             d = domain.dashboard(conn, self.cfg)
         self.assertEqual(d["today"]["done"]["cutting"]["count"], 1)
         self.assertEqual(d["orders"]["open"], 1)
+
+
+class OptyWayTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp, self.cfg, self.db = make_env()
+        with self.db.write() as conn:
+            small = {"customer": {"name": "مشتری"}, "lines": [
+                {"kind": "single", "qty": 3, "width_mm": 800, "height_mm": 505, "a_thickness": 10, "a_type": "سوپرکلیر"}]}
+            domain.create_order(conn, 1, small, self.cfg)
+            ids = [r["id"] for r in conn.execute("SELECT id FROM pieces")]
+            self.bid = domain.create_batch(conn, 2, ids, self.cfg)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def batch(self):
+        with self.db.read() as conn:
+            return domain.batch_detail(conn, self.cfg, self.bid), optyway.load_settings(conn)
+
+    def test_key_codes_and_file(self):
+        b, s = self.batch()
+        codes = optyway.key_codes(b, s)
+        self.assertEqual(len(codes), 3)
+        self.assertTrue(codes[0]["payload"].startswith("800\t505\t1\t"))
+        self.assertTrue(codes[0]["payload"].endswith("\r"))
+        with self.db.write() as conn:
+            s = optyway.save_settings(conn, {"mode": "sizes", "units": "cm", "decimal_sep": ",", "rows_per_qr": "5",
+                                             "file_dir": self.tmp, "file_header": "THK {thickness}"})
+        b, s = self.batch()
+        codes = optyway.key_codes(b, s)
+        self.assertEqual(len(codes), 1)
+        self.assertEqual(codes[0]["payload"], "80\t50,5\t3\t\r")
+        data = optyway.file_bytes(b, s).decode("cp1252")
+        self.assertEqual(data.splitlines()[0], "THK 10")
+        self.assertIn("80;50,5;3;", data)
+        path = optyway.write_file(b, s)
+        self.assertTrue(os.path.exists(path))
+
+    def test_bad_template_rejected(self):
+        with self.db.write() as conn:
+            with self.assertRaises(optyway.SettingsError):
+                optyway.save_settings(conn, {"key_row": "{width}{TAB}"})
 
 
 class InsightTests(unittest.TestCase):
