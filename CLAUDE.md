@@ -1,0 +1,42 @@
+# CLAUDE.md — Faraz Jam factory platform
+
+Production tracking for a tempered-glass factory in Tehran (Faraz Jam). The UI is Persian, right-to-left and mobile-first. It runs on one Windows PC in the factory LAN; staff use phones and PCs through a browser.
+
+## Hard constraints (do not break)
+- **Python 3.8 compatible, standard library only.** The factory PCs run Windows 7 and the Iranian internet makes pip unreliable. Every module has `from __future__ import annotations`. Do not use `match`, `str.removeprefix`, dict `|` or `functools.cache`.
+- **Frontend has no build step and no CDN.** Vanilla ES modules in `web/js`. Vendor files live in `web/vendor` (qrcode-generator MIT, jsQR Apache-2.0); the font is Vazirmatn (OFL).
+- **Never touch the accounting system (Sepidar, SQL Server on 192.168.1.150) except read-only.** Never install anything on the cutting-machine PC (Windows XP running Opty-Way 6.2). Never expose this server to the internet; remote access goes over an outbound VPN only.
+- Every user-facing string is Persian. API error messages are Persian and shown to users as-is.
+
+## Layout
+- `run.py`: entry point (argparse, logging, backups thread, first admin). Inserts its own dir into `sys.path` for embeddable Python.
+- `app/config.py`: `DEFAULTS` plus `config.json`. Add every new setting to `DEFAULTS`.
+- `app/db.py`: SQLite (WAL). `Database.write()` = process-wide lock + `BEGIN IMMEDIATE` + bumps `meta.data_version`. Migrations are append-only: **add a new string to `MIGRATIONS`, never edit an old one.**
+- `app/domain.py`: all business rules (orders → pieces, routes, scanning, breakage/remakes, undo, cutting batches, furnace loads, deliveries, offcuts, dashboard). Functions take `conn` and a user id. Raise `DomainError("<Persian message>")`.
+- `app/admin.py`: users and glass types.
+- `app/auth.py`: PBKDF2 PINs, session tokens (only sha256 stored), login throttle.
+- `app/packing.py`: shelf-based sheet estimate (an estimate only; the real optimisation is Opty-Way's).
+- `app/server.py`: `ThreadingHTTPServer`, `@route(method, pattern, role, write)` decorators, JSON errors, static files with ETag, CSRF via the `X-FJ-Client: 1` header, session cookie `fj_session`.
+- `app/seed.py`: demo data generated through the domain functions with a moved clock (`domain.CLOCK`).
+- `web/js/app.js`: shell, hash router (`ROUTES`), live refresh (polls `/api/version` every 5 s and calls `view.refresh()`).
+- `web/js/core.js`: `api()`, the `h()` DOM builder, Jalali dates (`g2j/j2g/parseJalali`), formatting, toasts, beeps, dialogs, `qrSvg`.
+- `web/js/views/*.js`: one module per screen. Each default-exports `async (ctx) => ({ el, refresh?, destroy?, mounted? })`.
+
+## Domain model
+- Order → lines → **pieces**. A double-glazed line makes two panes per unit (`A`/`B`). Piece code: `<order_no>-<unit:02d>[A|B][R<n>]`.
+- Route = cutting → (edging) → (drilling if holes) → washing → (tempering if tempered) → qc → (assembly if double). `current_stage` is the *next* stage to do; `status` is one of active/ready/dispatched/broken/cancelled.
+- Scanning at a stage completes it. Earlier skipped stages get `auto` events. Scanning an earlier stage returns "already" (idempotent; safe for offline replay).
+- Breakage → status `broken` + a new remake piece (suffix `R1`, `R2`…) starting at cutting. Furnace close turns pieces scanned in but not out into broken pieces (after confirmation).
+- `piece_events` is the audit log; undo marks one event group (`grp`) as undone.
+- Sizes are stored in **mm**. The UI shows and accepts **cm** (the factory writes cm on paper).
+- Dates: timestamps are stored as UTC `YYYY-MM-DDTHH:MM:SSZ`; due dates as ISO dates. The UI shows Jalali. Factory day boundaries use `tz_offset_minutes` (210).
+
+## Commands
+- Tests: `python -m unittest discover -s tests -v` (also run them with Python 3.8).
+- Demo: `python run.py --demo --port 8000`. Real: `python run.py`.
+
+## Roadmap (next phases)
+1. Opty-Way import: if Opty-Way 6.2 can import order files, write each cutting batch as an import file into a shared folder. The CSV export at `/api/cutting/batches/{id}/csv` is the starting point.
+2. Read-only Sepidar connector (customers, invoices) on a separate read-only SQL login.
+3. Cameras (NVR) in the app; ML on a GPU PC; a plate-reading gate (standalone ANPR camera + relay).
+4. Outbound VPN to the owner's PC in London; local LLM agents that **draft only** (a human approves anything outward; agents never move money).

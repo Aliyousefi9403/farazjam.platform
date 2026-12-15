@@ -1,0 +1,279 @@
+"""Tests: python -m unittest discover -s tests -v"""
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from app import auth, domain, packing  # noqa: E402
+from app.config import load_config  # noqa: E402
+from app.db import Database, utcnow  # noqa: E402
+from app.server import App, make_server  # noqa: E402
+
+
+def make_env():
+    tmp = tempfile.mkdtemp(prefix="fj-test-")
+    cfg = load_config(ROOT, None, {"data_dir": tmp, "backup_dir": os.path.join(tmp, "b"),
+                                    "log_dir": os.path.join(tmp, "l")})
+    db = Database(os.path.join(tmp, "t.db"))
+    db.init()
+    with db.write() as conn:
+        domain.seed_reference_data(conn)
+        for username, role in (("admin", "admin"), ("office", "office"), ("floor", "floor")):
+            conn.execute("INSERT INTO users(username, full_name, role, pin_hash, active, created_at) "
+                         "VALUES (?, ?, ?, ?, 1, ?)", (username, username, role, auth.hash_pin("1234"), utcnow()))
+    return tmp, cfg, db
+
+
+ORDER = {
+    "customer": {"name": "آقای آزادفر", "phone": "۰۹۱۲۱۲۳۴۵۶۷"},
+    "due_date": "2030-01-01",
+    "lines": [
+        {"kind": "single", "qty": 2, "width_mm": "3100", "height_mm": "2180", "a_thickness": 10,
+         "a_type": "سوپرکلیر", "a_tempered": True, "edging": True, "holes": 0},
+        {"kind": "double", "qty": 1, "width_mm": 2150, "height_mm": 2310, "a_thickness": 6, "a_type": "سوپرکلیر",
+         "a_tempered": True, "b_thickness": 6, "b_type": "سوپرکلیر", "b_tempered": True, "spacer_mm": 12,
+         "edging": True, "holes": 0},
+    ],
+}
+
+
+class DomainTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp, self.cfg, self.db = make_env()
+        with self.db.write() as conn:
+            self.oid = domain.create_order(conn, 1, ORDER, self.cfg)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def pieces(self):
+        with self.db.read() as conn:
+            return conn.execute("SELECT * FROM pieces ORDER BY id").fetchall()
+
+    def test_order_creates_pieces_with_routes(self):
+        ps = self.pieces()
+        self.assertEqual([p["code"] for p in ps], ["1001-01", "1001-02", "1001-03A", "1001-03B"])
+        self.assertEqual(ps[0]["route"], "cutting,edging,washing,tempering,qc")
+        self.assertEqual(ps[2]["route"], "cutting,edging,washing,tempering,qc,assembly")
+        with self.db.read() as conn:
+            c = conn.execute("SELECT phone FROM customers").fetchone()
+        self.assertEqual(c["phone"], "09121234567")
+
+    def test_validation_messages(self):
+        bad = dict(ORDER, lines=[dict(ORDER["lines"][0], width_mm="abc")])
+        with self.db.write() as conn:
+            with self.assertRaises(domain.DomainError) as ctx:
+                domain.create_order(conn, 1, bad, self.cfg)
+        self.assertIn("ردیف 1", ctx.exception.message)
+
+    def test_scan_auto_completes_and_is_idempotent(self):
+        with self.db.write() as conn:
+            r = domain.scan(conn, 3, "1-1", "washing")
+        self.assertEqual(r["result"], "done")
+        self.assertEqual([a["stage"] for a in r["auto"]], ["cutting", "edging"])
+        self.assertEqual(r["piece"]["current_stage"], "tempering")
+        with self.db.write() as conn:
+            r2 = domain.scan(conn, 3, "1001-01", "edging")
+        self.assertEqual(r2["result"], "already")
+
+    def test_persian_keyboard_code(self):
+        with self.db.write() as conn:
+            r = domain.scan(conn, 3, "۱۰۰۱-۰۳ش", "cutting")
+        self.assertEqual(r["piece"]["code"], "1001-03A")
+
+    def test_assembly_needs_both_panes(self):
+        with self.db.write() as conn:
+            domain.scan(conn, 3, "1001-03A", "qc")
+            with self.assertRaises(domain.DomainError):
+                domain.scan(conn, 3, "1001-03A", "assembly")
+        with self.db.write() as conn:
+            domain.scan(conn, 3, "1001-03B", "qc")
+            r = domain.scan(conn, 3, "1001-03A", "assembly")
+        self.assertEqual(r["result"], "ready")
+        self.assertEqual(r["piece"]["partner"]["status"], "ready")
+
+    def test_undo_reverts_group(self):
+        with self.db.write() as conn:
+            domain.scan(conn, 3, "1-1", "washing")
+        with self.db.read() as conn:
+            user = conn.execute("SELECT * FROM users WHERE id = 3").fetchone()
+        with self.db.write() as conn:
+            r = domain.undo_last(conn, user, domain.get_piece_row(conn, 1))
+        self.assertEqual(r["piece"]["current_stage"], "cutting")
+
+    def test_broken_creates_remake(self):
+        with self.db.write() as conn:
+            r = domain.mark_broken(conn, 3, domain.get_piece_row(conn, 1), "edging", "ترک")
+        self.assertEqual(r["remake"]["code"], "1001-01R1")
+        self.assertEqual(r["remake"]["current_stage"], "cutting")
+        with self.db.read() as conn:
+            o = domain.order_detail(conn, self.cfg, self.oid)
+        self.assertEqual(o["pieces"], 4)
+        self.assertEqual(o["broken"], 1)
+
+    def test_cutting_batch_flow(self):
+        with self.db.read() as conn:
+            q = domain.cutting_queue(conn)
+        self.assertEqual(len(q), 2)  # 10mm and 6mm groups
+        g10 = [g for g in q if g["thickness"] == 10][0]
+        with self.db.write() as conn:
+            bid = domain.create_batch(conn, 2, [p["id"] for p in g10["pieces"]], self.cfg)
+        with self.db.read() as conn:
+            b = domain.batch_detail(conn, self.cfg, bid)
+        self.assertEqual(b["estimate"]["count"], 2)  # 3100x2180 fits one per sheet
+        self.assertEqual(b["sizes"][0]["qty"], 2)
+        with self.db.write() as conn:
+            r = domain.mark_batch_cut(conn, 3, bid, [g10["pieces"][1]["id"]])
+        self.assertEqual(r, {"done": 1, "broken": 1})
+        with self.db.read() as conn:
+            q = domain.cutting_queue(conn)
+        self.assertIn("1001-02R1", [p["code"] for g in q for p in g["pieces"]])
+
+    def test_furnace_missing_pieces_become_broken(self):
+        with self.db.write() as conn:
+            lid = domain.open_load(conn, 3)
+            domain.load_add(conn, 3, lid, "1-1")
+            domain.load_add(conn, 3, lid, "1-2")
+            domain.fire_load(conn, 3, lid)
+            domain.load_unload(conn, 3, lid, "1-1")
+            pending = domain.close_load(conn, 3, lid)
+        self.assertFalse(pending["closed"])
+        self.assertEqual([p["code"] for p in pending["missing"]], ["1001-02"])
+        with self.db.write() as conn:
+            done = domain.close_load(conn, 3, lid, confirm=True)
+        self.assertEqual(done["broken"], 1)
+        with self.db.read() as conn:
+            p1 = domain.piece_view(conn, 1)
+            p2 = domain.piece_view(conn, 2)
+        self.assertEqual(p1["current_stage"], "qc")
+        self.assertEqual(p2["status"], "broken")
+        self.assertEqual(p2["replaced_by"]["code"], "1001-02R1")
+
+    def test_dispatch_and_loading_plan(self):
+        with self.db.write() as conn:
+            for code in ("1001-01", "1001-02", "1001-03A", "1001-03B"):
+                domain.scan(conn, 3, code, "qc")
+            domain.scan(conn, 3, "1001-03A", "assembly")
+        with self.db.read() as conn:
+            ready = domain.ready_for_dispatch(conn, self.cfg)
+        self.assertTrue(ready[0]["complete"])
+        with self.db.write() as conn:
+            did = domain.create_delivery(conn, 2, {"order_ids": [self.oid], "capacity_kg": 100})
+        with self.db.read() as conn:
+            d = domain.delivery_detail(conn, self.cfg, did)
+        self.assertEqual(d["units"], 3)
+        self.assertTrue(d["over_capacity"])
+        self.assertEqual(d["plan"][0]["width_mm"], 3100)
+        with self.db.write() as conn:
+            domain.dispatch_delivery(conn, 3, did)
+        with self.db.read() as conn:
+            o = domain.order_detail(conn, self.cfg, self.oid)
+        self.assertEqual(o["state"], "dispatched")
+
+    def test_cancel_order(self):
+        with self.db.write() as conn:
+            domain.cancel_order(conn, 2, self.oid)
+            with self.assertRaises(domain.DomainError):
+                domain.scan(conn, 3, "1-1", "cutting")
+
+    def test_dashboard_runs(self):
+        with self.db.write() as conn:
+            domain.scan(conn, 3, "1-1", "cutting")
+        with self.db.read() as conn:
+            d = domain.dashboard(conn, self.cfg)
+        self.assertEqual(d["today"]["done"]["cutting"]["count"], 1)
+        self.assertEqual(d["orders"]["open"], 1)
+
+
+class PackingTests(unittest.TestCase):
+    def test_small_pieces_share_a_sheet(self):
+        ps = [{"id": i, "code": str(i), "w": 1000, "h": 500} for i in range(10)]
+        est = packing.estimate_sheets(ps, 3210, 2250)
+        self.assertEqual(est["count"], 1)
+        self.assertGreater(est["yield_pct"], 60)
+
+    def test_oversize(self):
+        est = packing.estimate_sheets([{"id": 1, "code": "x", "w": 4000, "h": 3000}], 3210, 2250)
+        self.assertEqual(len(est["oversize"]), 1)
+
+
+class ApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp, cls.cfg, cls.db = make_env()
+        app = App(cls.cfg, cls.db, os.path.join(ROOT, "web"))
+        cls.httpd = make_server(app, "127.0.0.1", 0)
+        cls.port = cls.httpd.server_address[1]
+        threading.Thread(target=cls.httpd.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.httpd.shutdown()
+        cls.httpd.server_close()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def call(self, method, path, body=None, cookie=None, csrf=True):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        headers = {"Content-Type": "application/json"}
+        if csrf:
+            headers["X-FJ-Client"] = "1"
+        if cookie:
+            headers["Cookie"] = cookie
+        c.request(method, path, json.dumps(body) if body is not None else None, headers)
+        r = c.getresponse()
+        data = r.read()
+        c.close()
+        ctype = r.getheader("Content-Type") or ""
+        return r.status, (json.loads(data) if "json" in ctype else data), r.getheader("Set-Cookie")
+
+    def login(self, user="office"):
+        s, body, cookie = self.call("POST", "/api/login", {"username": user, "pin": "۱۲۳۴"})
+        self.assertEqual(s, 200, body)
+        return cookie.split(";")[0]
+
+    def test_auth_required_and_csrf(self):
+        self.assertEqual(self.call("GET", "/api/dashboard")[0], 401)
+        self.assertEqual(self.call("POST", "/api/login", {"username": "x", "pin": "1"}, csrf=False)[0], 403)
+        self.assertEqual(self.call("POST", "/api/login", {"username": "office", "pin": "9999"})[0], 401)
+        self.assertEqual(self.call("GET", "/api/health")[0], 200)
+
+    def test_full_flow_over_http(self):
+        office = self.login("office")
+        s, order, _ = self.call("POST", "/api/orders", ORDER, office)
+        self.assertEqual(s, 200, order)
+        floor = self.login("floor")
+        self.assertEqual(self.call("POST", "/api/orders", ORDER, floor)[0], 403)
+        code = order["lines"][0]["pieces"][0]["code"]
+        s, r, _ = self.call("POST", "/api/scan", {"code": code, "stage": "cutting"}, floor)
+        self.assertEqual(s, 200, r)
+        self.assertEqual(r["station"]["done_today"], 1)
+        s, r, _ = self.call("POST", "/api/scan", {"code": "nope", "stage": "cutting"}, floor)
+        self.assertEqual(s, 404)
+        s, r, _ = self.call("GET", "/api/pieces/" + code, None, floor)
+        self.assertEqual(r["steps"][0]["state"], "done")
+        for path in ("/api/dashboard", "/api/meta", "/api/orders", "/api/cutting/queue", "/api/furnace/loads",
+                     "/api/dispatch/ready", "/api/offcuts", "/api/search?q=1001", "/api/activity",
+                     "/api/labels?order=%d" % order["id"]):
+            s, body, _ = self.call("GET", path, None, office)
+            self.assertEqual(s, 200, (path, body))
+        self.assertEqual(self.call("GET", "/api/users", None, office)[0], 403)
+
+    def test_static(self):
+        s, body, _ = self.call("GET", "/", csrf=False)
+        self.assertEqual(s, 200)
+        s, body, _ = self.call("GET", "/../app/db.py", csrf=False)
+        self.assertIn(s, (200, 404))
+        self.assertNotIn(b"sqlite3", body if isinstance(body, bytes) else b"")
+
+
+if __name__ == "__main__":
+    unittest.main()

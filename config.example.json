@@ -1,0 +1,12 @@
+{
+  "port": 8000,
+  "company_name": "فرازجام",
+  "qr_mode": "code",
+  "public_base_url": "",
+  "sheet_width_mm": 3210,
+  "sheet_height_mm": 2250,
+  "label_width_mm": 60,
+  "label_height_mm": 40,
+  "backup_interval_hours": 6,
+  "backup_keep": 60
+}
