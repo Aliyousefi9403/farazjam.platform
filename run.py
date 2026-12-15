@@ -22,7 +22,7 @@ import socket  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 
-from app import auth, domain  # noqa: E402
+from app import auth, domain, insights  # noqa: E402
 from app.config import load_config  # noqa: E402
 from app.db import Database, utcnow  # noqa: E402
 from app.server import VERSION, App, make_server  # noqa: E402
@@ -78,6 +78,7 @@ def ensure_admin(db: Database, data_dir: str) -> None:
 def background_jobs(db: Database, cfg, stop: threading.Event) -> None:
     interval = max(0.25, float(cfg.backup_interval_hours)) * 3600
     last_backup = 0.0
+    last_rules = 0.0
     while not stop.wait(60):
         try:
             if time.time() - last_backup >= interval:
@@ -85,6 +86,12 @@ def background_jobs(db: Database, cfg, stop: threading.Event) -> None:
                 last_backup = time.time()
             with db.read() as conn:
                 auth.purge_expired_sessions(conn)
+            if time.time() - last_rules >= 3600:
+                with db.write() as conn:
+                    n = insights.run_rules(conn, cfg)
+                if n:
+                    log.info("Rule agent added %d suggestions", n)
+                last_rules = time.time()
         except Exception:
             log.exception("Background job failed (will retry)")
 

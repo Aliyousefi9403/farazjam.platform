@@ -235,7 +235,41 @@ CREATE INDEX ix_activity_at ON activity(at);
 """
 
 # Append new migrations to this list. Index + 1 == schema version.
-MIGRATIONS = [SCHEMA_V1]
+# v2: station-locked floor users, API tokens for agents, and the suggestions inbox
+# (agents only ever *propose*; a person approves or dismisses in the app).
+SCHEMA_V2 = """
+ALTER TABLE users ADD COLUMN station TEXT;
+
+CREATE TABLE api_tokens (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    token_hash  TEXT NOT NULL UNIQUE,
+    scope       TEXT NOT NULL CHECK (scope IN ('read', 'suggest')),
+    active      INTEGER NOT NULL DEFAULT 1,
+    created_by  INTEGER REFERENCES users(id),
+    created_at  TEXT NOT NULL,
+    last_used   TEXT
+);
+
+CREATE TABLE suggestions (
+    id          INTEGER PRIMARY KEY,
+    source      TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    title       TEXT NOT NULL,
+    body        TEXT,
+    payload     TEXT,
+    priority    INTEGER NOT NULL DEFAULT 0,
+    status      TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'dismissed', 'done')),
+    dedupe_key  TEXT,
+    created_at  TEXT NOT NULL,
+    decided_by  INTEGER REFERENCES users(id),
+    decided_at  TEXT
+);
+CREATE INDEX ix_suggestions_status ON suggestions(status, created_at);
+CREATE UNIQUE INDEX ux_suggestions_dedupe ON suggestions(dedupe_key) WHERE dedupe_key IS NOT NULL AND status = 'pending'
+"""
+
+MIGRATIONS = [SCHEMA_V1, SCHEMA_V2]
 
 
 def _migrate(conn: sqlite3.Connection) -> None:

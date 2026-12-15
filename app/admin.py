@@ -8,7 +8,7 @@ from .domain import DomainError, NotFound, log_activity, _clean_text
 
 def list_users(conn) -> list:
     rows = conn.execute(
-        "SELECT u.id, u.username, u.full_name, u.role, u.active, u.created_at, "
+        "SELECT u.id, u.username, u.full_name, u.role, u.active, u.station, u.created_at, "
         "(SELECT MAX(last_seen) FROM sessions s WHERE s.user_id = u.id) AS last_seen "
         "FROM users u ORDER BY u.active DESC, u.role, u.full_name").fetchall()
     return [dict(r, role_name=auth.ROLE_NAMES.get(r["role"], r["role"])) for r in rows]
@@ -23,8 +23,9 @@ def create_user(conn, actor_id, data: dict) -> int:
     pin = auth.validate_pin(data.get("pin"))
     if conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
         raise DomainError("این نام کاربری قبلاً ثبت شده است")
-    cur = conn.execute("INSERT INTO users(username, full_name, role, pin_hash, active, created_at) "
-                       "VALUES (?, ?, ?, ?, 1, ?)", (username, full_name, role, auth.hash_pin(pin), utcnow()))
+    station = _station(data.get("station"))
+    cur = conn.execute("INSERT INTO users(username, full_name, role, pin_hash, active, created_at, station) "
+                       "VALUES (?, ?, ?, ?, 1, ?, ?)", (username, full_name, role, auth.hash_pin(pin), utcnow(), station))
     log_activity(conn, actor_id, "admin", "کاربر %s (%s) ساخته شد" % (full_name, auth.ROLE_NAMES[role]),
                  "user", cur.lastrowid)
     return cur.lastrowid
@@ -46,6 +47,9 @@ def update_user(conn, actor_id, user_id: int, data: dict) -> None:
     if "active" in data:
         fields.append("active = ?")
         params.append(1 if data["active"] else 0)
+    if "station" in data:
+        fields.append("station = ?")
+        params.append(_station(data.get("station")))
     if data.get("pin"):
         fields.append("pin_hash = ?")
         params.append(auth.hash_pin(auth.validate_pin(data["pin"])))
@@ -63,6 +67,36 @@ def update_user(conn, actor_id, user_id: int, data: dict) -> None:
     if "active" in data and not data["active"] or data.get("pin"):
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
     log_activity(conn, actor_id, "admin", "کاربر %s ویرایش شد" % user["full_name"], "user", user_id)
+
+
+def _station(value):
+    """A floor device locked to one station ('' = not locked)."""
+    if not value:
+        return None
+    from .domain import STAGE_NAMES
+    if value not in STAGE_NAMES:
+        raise DomainError("ایستگاه نامعتبر است")
+    return value
+
+
+def list_tokens(conn) -> list:
+    return [dict(r) for r in conn.execute(
+        "SELECT id, name, scope, active, created_at, last_used FROM api_tokens ORDER BY active DESC, id DESC")]
+
+
+def create_token(conn, actor_id, data: dict) -> str:
+    name = _clean_text(data.get("name"), "نام", 60, required=True)
+    scope = data.get("scope") or "suggest"
+    if scope not in ("read", "suggest"):
+        raise DomainError("دسترسی نامعتبر است")
+    token = auth.create_api_token(conn, name, scope, actor_id)
+    log_activity(conn, actor_id, "admin", "کلید دسترسی عامل «%s» ساخته شد" % name)
+    return token
+
+
+def revoke_token(conn, actor_id, token_id: int) -> None:
+    conn.execute("UPDATE api_tokens SET active = 0 WHERE id = ?", (token_id,))
+    log_activity(conn, actor_id, "admin", "کلید دسترسی %d باطل شد" % token_id)
 
 
 def list_glass_types(conn, include_inactive: bool = False) -> list:

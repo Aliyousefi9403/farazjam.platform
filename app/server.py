@@ -24,7 +24,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from . import admin, auth, domain
+from . import admin, auth, domain, insights
 from .db import Database
 
 log = logging.getLogger("farazjam.http")
@@ -125,8 +125,17 @@ class Raw:
 
 
 def _user_json(u) -> dict:
+    station = u["station"] if "station" in u.keys() else None
     return {"id": u["id"], "username": u["username"], "full_name": u["full_name"], "role": u["role"],
-            "role_name": auth.ROLE_NAMES.get(u["role"], u["role"])}
+            "role_name": auth.ROLE_NAMES.get(u["role"], u["role"]), "station": station,
+            "station_name": domain.STAGE_NAMES.get(station) if station else None}
+
+
+def _check_station(req, stage):
+    """A phone locked to one station may only record that station's work."""
+    station = req.user["station"] if "station" in req.user.keys() else None
+    if station and stage != station:
+        raise HttpError(403, "این دستگاه فقط برای ایستگاه «%s» است" % domain.STAGE_NAMES.get(station, station))
 
 
 @route("POST", "/api/login", role=None)
@@ -300,6 +309,7 @@ def api_piece(req):
 @route("POST", "/api/scan", write=True)
 def api_scan(req):
     data = req.json()
+    _check_station(req, data.get("stage"))
     with req.db.write() as conn:
         result = domain.scan(conn, req.user["id"], data.get("code"), data.get("stage"))
     with req.db.read() as conn:
@@ -360,7 +370,16 @@ def api_batch_create(req):
 @route("GET", "/api/cutting/batches/{id}")
 def api_batch(req):
     with req.db.read() as conn:
-        return domain.batch_detail(conn, req.cfg, req.int_param("id"))
+        b = domain.batch_detail(conn, req.cfg, req.int_param("id"))
+        b["fill"] = insights.fill_suggestions(conn, req.cfg, req.int_param("id"))
+        return b
+
+
+@route("POST", "/api/cutting/batches/{id}/add", role="office", write=True)
+def api_batch_add(req):
+    with req.db.write() as conn:
+        n = domain.batch_add_pieces(conn, req.user["id"], req.int_param("id"), req.json().get("piece_ids"), req.cfg)
+    return {"added": n}
 
 
 @route("POST", "/api/cutting/batches/{id}/cut", write=True)
@@ -407,6 +426,7 @@ def api_loads(req):
 
 @route("POST", "/api/furnace/loads", write=True)
 def api_load_open(req):
+    _check_station(req, "tempering")
     with req.db.write() as conn:
         lid = domain.open_load(conn, req.user["id"], req.json().get("notes"))
     with req.db.read() as conn:
@@ -420,6 +440,7 @@ def api_load(req):
 
 
 def _load_action(req, fn, *args):
+    _check_station(req, "tempering")
     lid = req.int_param("id")
     with req.db.write() as conn:
         res = fn(conn, req.user["id"], lid, *args) or {}
@@ -548,6 +569,76 @@ def api_labels(req):
 def api_labels_printed(req):
     with req.db.write() as conn:
         domain.mark_labels_printed(conn, req.json().get("piece_ids"))
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- #
+# Insights, suggestions inbox, agent API
+# --------------------------------------------------------------------------- #
+
+
+@route("GET", "/api/insights", role="office")
+def api_insights(req):
+    with req.db.read() as conn:
+        return insights.overview(conn, req.cfg)
+
+
+@route("POST", "/api/insights/run", role="manager", write=True)
+def api_insights_run(req):
+    with req.db.write() as conn:
+        n = insights.run_rules(conn, req.cfg)
+    return {"created": n}
+
+
+@route("GET", "/api/suggestions", role="office")
+def api_suggestions(req):
+    with req.db.read() as conn:
+        return {"items": insights.list_suggestions(conn, req.q("status", "pending"), min(int(req.q("limit", 100)), 500))}
+
+
+@route("POST", "/api/suggestions", role="office", write=True)
+def api_suggestion_add(req):
+    """Agents (API token with scope 'suggest') post proposals here. A person decides in the app."""
+    data = req.json()
+    source = req.user.get("agent") if isinstance(req.user, auth.TokenUser) else req.user["username"]
+    title = domain._clean_text(data.get("title"), "عنوان", 200, required=True)
+    with req.db.write() as conn:
+        sid = insights.add_suggestion(conn, source or "agent", str(data.get("kind") or "note"), title,
+                                      str(data.get("body") or ""), data.get("payload"), int(data.get("priority") or 0),
+                                      data.get("dedupe_key"))
+    return {"id": sid, "duplicate": sid is None}
+
+
+@route("POST", "/api/suggestions/{id}/decide", role="manager", write=True)
+def api_suggestion_decide(req):
+    with req.db.write() as conn:
+        insights.decide_suggestion(conn, req.user["id"], req.int_param("id"), req.json().get("status"))
+    return {"ok": True}
+
+
+@route("GET", "/api/agent/snapshot", role="office")
+def api_agent_snapshot(req):
+    with req.db.read() as conn:
+        return insights.agent_snapshot(conn, req.cfg)
+
+
+@route("GET", "/api/admin/tokens", role="admin")
+def api_tokens(req):
+    with req.db.read() as conn:
+        return {"items": admin.list_tokens(conn)}
+
+
+@route("POST", "/api/admin/tokens", role="admin", write=True)
+def api_token_create(req):
+    with req.db.write() as conn:
+        token = admin.create_token(conn, req.user["id"], req.json())
+    return {"token": token}
+
+
+@route("POST", "/api/admin/tokens/{id}/revoke", role="admin", write=True)
+def api_token_revoke(req):
+    with req.db.write() as conn:
+        admin.revoke_token(conn, req.user["id"], req.int_param("id"))
     return {"ok": True}
 
 
@@ -762,6 +853,21 @@ class Handler(BaseHTTPRequestHandler):
             return code
         fn, role, write, params = match
 
+        bearer = self.headers.get("Authorization", "")
+        if bearer.startswith("Bearer "):
+            # Agents: API token, no cookies (so no CSRF risk). Read-only, plus posting suggestions.
+            with app.db.read() as conn:
+                agent = auth.user_for_api_token(conn, bearer[7:].strip())
+            if agent is None:
+                self._send_json(401, {"error": "کلید دسترسی نامعتبر است", "code": "auth"})
+                return 401
+            allowed_write = path == "/api/suggestions" and method == "POST" and agent["scope"] == "suggest"
+            if (method != "GET" and not allowed_write) or role is None or ROLE_RANK[role] > ROLE_RANK["office"]:
+                self._send_json(403, {"error": "این کلید فقط اجازه خواندن و ثبت پیشنهاد دارد"})
+                return 403
+            req = Request(app, self, method, path, query, body, agent, None, params)
+            return self._run(req, fn, method)
+
         if method != "GET" and self.headers.get("X-FJ-Client") != "1":
             self._send_json(403, {"error": "درخواست نامعتبر (CSRF)"})
             return 403
@@ -789,6 +895,10 @@ class Handler(BaseHTTPRequestHandler):
                 return 403
 
         req = Request(app, self, method, path, query, body, user, token, params)
+        return self._run(req, fn, method)
+
+    def _run(self, req, fn, method) -> int:
+        app = self.app
         try:
             result = fn(req)
             status = 200

@@ -1,0 +1,7 @@
+{
+  "platform_url": "http://192.168.1.160:8000",
+  "token": "fjk_paste_the_key_from_Settings_here",
+  "agents": ["production", "sales", "finance", "marketing"],
+  "interval_minutes": 30,
+  "llm": { "enabled": true, "url": "http://localhost:11434", "model": "qwen2.5:14b" }
+}

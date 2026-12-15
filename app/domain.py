@@ -977,6 +977,32 @@ def batch_detail(conn, cfg, batch_id: int) -> dict:
             "m2": round(sum(p["area_m2"] for p in pieces if p["status"] != "cancelled"), 2)}
 
 
+def batch_add_pieces(conn, user_id, batch_id: int, piece_ids, cfg) -> int:
+    b = conn.execute("SELECT * FROM cut_batches WHERE id = ?", (batch_id,)).fetchone()
+    if b is None:
+        raise NotFound("برنامه برش پیدا نشد")
+    if b["status"] != "planned":
+        raise DomainError("فقط به برنامه‌های برش‌نخورده می‌توان قطعه اضافه کرد")
+    ids = [int(i) for i in (piece_ids or [])]
+    if not ids:
+        raise DomainError("قطعه‌ای انتخاب نشده است")
+    rows = conn.execute("SELECT * FROM pieces WHERE id IN (%s)" % ",".join("?" * len(ids)), ids).fetchall()
+    for r in rows:
+        if r["status"] != "active" or r["current_stage"] != "cutting" or r["cut_batch_id"]:
+            raise DomainError("قطعه %s دیگر در صف برش نیست" % r["code"])
+        if r["thickness"] != b["thickness"] or r["glass_type"] != b["glass_type"]:
+            raise DomainError("قطعه %s شیشه متفاوتی دارد" % r["code"])
+    conn.execute("UPDATE pieces SET cut_batch_id = ?, updated_at = ? WHERE id IN (%s)" % ",".join("?" * len(ids)),
+                 [batch_id, now()] + ids)
+    allp = conn.execute("SELECT id, code, width_mm AS w, height_mm AS h FROM pieces WHERE cut_batch_id = ? AND status = 'active'",
+                        (batch_id,)).fetchall()
+    est = packing.estimate_sheets([dict(r) for r in allp], cfg.sheet_width_mm, cfg.sheet_height_mm, cfg.sheet_trim_mm, cfg.kerf_mm)
+    conn.execute("UPDATE cut_batches SET est_sheets = ?, est_yield = ? WHERE id = ?", (est["count"], est["yield_pct"], batch_id))
+    log_activity(conn, user_id, "cutting", "%d قطعه برای پر کردن شیت به برنامه برش %d اضافه شد (بازده %s٪)" % (
+        len(ids), b["batch_no"], est["yield_pct"]), "batch", batch_id)
+    return len(ids)
+
+
 def mark_batch_cut(conn, user_id, batch_id: int, broken_ids=None) -> dict:
     b = conn.execute("SELECT * FROM cut_batches WHERE id = ?", (batch_id,)).fetchone()
     if b is None:

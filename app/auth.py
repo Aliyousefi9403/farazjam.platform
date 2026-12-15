@@ -80,7 +80,7 @@ def user_for_token(conn, token: str):
     if not token or len(token) > 200:
         return None
     row = conn.execute(
-        "SELECT u.id, u.username, u.full_name, u.role, u.active, s.expires_at, s.last_seen "
+        "SELECT u.id, u.username, u.full_name, u.role, u.active, u.station, s.expires_at, s.last_seen "
         "FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?",
         (_token_hash(token),),
     ).fetchone()
@@ -127,3 +127,29 @@ class LoginThrottle:
     def reset(self, key) -> None:
         with self._lock:
             self._failures.pop(key, None)
+
+
+class TokenUser(dict):
+    """An API token acting like a read-only user (role 'office' for reads)."""
+
+
+def user_for_api_token(conn, token: str):
+    if not token or len(token) > 200:
+        return None
+    row = conn.execute("SELECT * FROM api_tokens WHERE token_hash = ? AND active = 1", (_token_hash(token),)).fetchone()
+    if row is None:
+        return None
+    if not row["last_used"] or row["last_used"][:13] != utcnow()[:13]:
+        try:
+            conn.execute("UPDATE api_tokens SET last_used = ? WHERE id = ?", (utcnow(), row["id"]))
+        except Exception:
+            pass
+    return TokenUser(id=None, username="agent:" + row["name"], full_name="عامل " + row["name"], role="office",
+                     station=None, token_id=row["id"], scope=row["scope"], agent=row["name"])
+
+
+def create_api_token(conn, name: str, scope: str, user_id) -> str:
+    token = "fjk_" + secrets.token_urlsafe(32)
+    conn.execute("INSERT INTO api_tokens(name, token_hash, scope, active, created_by, created_at) VALUES (?, ?, ?, 1, ?, ?)",
+                 (name, _token_hash(token), scope, user_id, utcnow()))
+    return token

@@ -13,7 +13,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from app import auth, domain, packing  # noqa: E402
+from app import admin, auth, domain, insights, packing  # noqa: E402
 from app.config import load_config  # noqa: E402
 from app.db import Database, utcnow  # noqa: E402
 from app.server import App, make_server  # noqa: E402
@@ -194,6 +194,57 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(d["orders"]["open"], 1)
 
 
+class InsightTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp, self.cfg, self.db = make_env()
+        with self.db.write() as conn:
+            self.oid = domain.create_order(conn, 1, ORDER, self.cfg)
+            small = {"customer": {"name": "مشتری دوم"}, "lines": [
+                {"kind": "single", "qty": 3, "width_mm": 800, "height_mm": 500, "a_thickness": 10, "a_type": "سوپرکلیر"}]}
+            domain.create_order(conn, 1, small, self.cfg)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_fill_suggestions_use_free_sheet_space(self):
+        with self.db.write() as conn:
+            big = [r["id"] for r in conn.execute("SELECT id FROM pieces WHERE width_mm = 3100")]
+            bid = domain.create_batch(conn, 2, big, self.cfg)
+        with self.db.read() as conn:
+            fill = insights.fill_suggestions(conn, self.cfg, bid)
+        self.assertEqual(len(fill["pieces"]), 0)  # 3100x2180 leaves no usable space on a 3210x2250 sheet
+        with self.db.write() as conn:
+            conn.execute("UPDATE cut_batches SET status = 'cancelled' WHERE id = ?", (bid,))
+            conn.execute("UPDATE pieces SET cut_batch_id = NULL")
+            one = conn.execute("SELECT id FROM pieces WHERE width_mm = 800 LIMIT 1").fetchone()["id"]
+            bid = domain.create_batch(conn, 2, [one], self.cfg)
+        with self.db.read() as conn:
+            fill = insights.fill_suggestions(conn, self.cfg, bid)
+        self.assertEqual(len(fill["pieces"]), 2)  # the other two small pieces fit on the same sheet
+        self.assertGreater(fill["yield_after"], fill["yield_before"])
+        with self.db.write() as conn:
+            domain.batch_add_pieces(conn, 2, bid, [p["id"] for p in fill["pieces"]], self.cfg)
+        with self.db.read() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM pieces WHERE cut_batch_id = ?", (bid,)).fetchone()[0], 3)
+
+    def test_forecast_and_rules(self):
+        with self.db.write() as conn:
+            conn.execute("UPDATE orders SET due_date = '2000-01-01' WHERE id = ?", (self.oid,))
+            made = insights.run_rules(conn, self.cfg)
+            again = insights.run_rules(conn, self.cfg)
+        self.assertGreaterEqual(made, 1)
+        self.assertEqual(again, 0)  # no duplicates
+        with self.db.read() as conn:
+            ov = insights.overview(conn, self.cfg)
+        self.assertEqual(ov["forecast"][0]["order_id"], self.oid)
+        self.assertTrue(ov["forecast"][0]["at_risk"])
+        self.assertIn("گزارش امروز", ov["brief"])
+
+    def test_leftovers_reported(self):
+        est = packing.estimate_sheets([{"id": 1, "code": "a", "w": 1000, "h": 1000}], 3210, 2250)
+        self.assertTrue(est["sheets"][0]["leftovers"])
+
+
 class PackingTests(unittest.TestCase):
     def test_small_pieces_share_a_sheet(self):
         ps = [{"id": i, "code": str(i), "w": 1000, "h": 500} for i in range(10)]
@@ -266,6 +317,35 @@ class ApiTests(unittest.TestCase):
             s, body, _ = self.call("GET", path, None, office)
             self.assertEqual(s, 200, (path, body))
         self.assertEqual(self.call("GET", "/api/users", None, office)[0], 403)
+
+    def test_agent_token_and_station_lock(self):
+        with self.db.write() as conn:
+            token = admin.create_token(conn, 1, {"name": "production", "scope": "suggest"})
+            conn.execute("UPDATE users SET station = 'edging' WHERE username = 'floor'")
+        auth_h = {"Authorization": "Bearer " + token}
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("GET", "/api/agent/snapshot", headers=auth_h)
+        r = c.getresponse(); body = json.loads(r.read())
+        self.assertEqual(r.status, 200)
+        self.assertIn("open_orders", body)
+        c.request("POST", "/api/suggestions", json.dumps({"title": "تست", "body": "x", "dedupe_key": "t1"}), auth_h)
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 200)
+        c.request("POST", "/api/orders", json.dumps(ORDER), auth_h)
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 403)
+        c.request("GET", "/api/users", headers=auth_h)
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 403)
+        c.close()
+        office = self.login("office")
+        s, order, _ = self.call("POST", "/api/orders", ORDER, office)
+        floor = self.login("floor")
+        code = order["lines"][0]["pieces"][0]["code"]
+        self.assertEqual(self.call("POST", "/api/scan", {"code": code, "stage": "washing"}, floor)[0], 403)
+        self.assertEqual(self.call("POST", "/api/scan", {"code": code, "stage": "edging"}, floor)[0], 200)
+        with self.db.write() as conn:
+            conn.execute("UPDATE users SET station = NULL")
 
     def test_static(self):
         s, body, _ = self.call("GET", "/", csrf=False)

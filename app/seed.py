@@ -16,6 +16,7 @@ DEMO_USERS = [
     ("office", "خانم احمدی (دفتر)", "office", "2222"),
     ("floor", "آقای رضایی (سالن)", "floor", "3333"),
     ("manager", "آقای فرازجام (مدیریت)", "manager", "4444"),
+    ("edge", "گوشی ایستگاه سنگ‌زنی", "floor", "5555"),
 ]
 
 CUSTOMERS = [
@@ -36,6 +37,10 @@ def create_demo_users(conn) -> None:
         if not conn.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
             conn.execute("INSERT INTO users(username, full_name, role, pin_hash, active, created_at) "
                          "VALUES (?, ?, ?, ?, 1, ?)", (username, name, role, auth.hash_pin(pin), utcnow()))
+    try:
+        conn.execute("UPDATE users SET station = 'edging' WHERE username = 'edge'")
+    except Exception:
+        pass
 
 
 def _line(rng):
@@ -214,3 +219,6 @@ def seed_demo(db, cfg, days: int = 9, seed: int = 7) -> None:
                                                    "height_mm": h, "rack": rack})
     finally:
         domain.CLOCK = utcnow
+    from . import insights
+    with db.write() as conn:
+        insights.run_rules(conn, cfg)

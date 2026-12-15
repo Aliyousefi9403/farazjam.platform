@@ -219,7 +219,7 @@ export default async function scan({ params }) {
       h('span', { style: { fontSize: '30px' } }, STAGE_ICON[stage]),
       h('div', { style: { flex: 1 } }, h('div', { class: 'muted small' }, 'ایستگاه'), h('div', { class: 'st-name' }, stageName(stage))),
       camBtn,
-      h('button', { class: 'btn ghost', onclick: () => go('#/scan?pick') }, 'تغییر ایستگاه')),
+      h('button', { class: 'btn ghost kiosk-hide', onclick: () => go('#/scan?pick') }, 'تغییر ایستگاه')),
     stage === 'tempering' ? h('div', { class: 'outbox', style: { background: 'var(--brand-soft)', color: 'var(--brand)' } },
       'برای شمارش ورود و خروج کوره و ثبت خودکار شکستگی، از ', h('a', { href: '#/furnace' }, 'صفحه کوره'), ' استفاده کنید.') : null,
     outboxBar,

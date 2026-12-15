@@ -70,11 +70,28 @@ def estimate_sheets(pieces, sheet_w: int, sheet_h: int, trim: int = 10, kerf: in
             {
                 "placements": s["placements"],
                 "yield_pct": round(100.0 * sum(pl["w"] * pl["h"] for pl in s["placements"]) / sheet_area, 1),
+                "leftovers": _leftovers(s, usable_w, usable_h, trim),
             }
             for s in sheets
         ],
         "oversize": [{"id": p.get("id"), "code": p.get("code"), "w": p["w"], "h": p["h"]} for p in oversize],
     }
+
+
+MIN_OFFCUT_MM = 300  # smaller leftovers are not worth keeping
+
+
+def _leftovers(sheet, usable_w, usable_h, trim):
+    """Empty rectangles left on a sheet (right of each shelf + below the last shelf)."""
+    out = []
+    for shelf in sheet["shelves"]:
+        w = usable_w - shelf["x"]
+        if w >= MIN_OFFCUT_MM and shelf["h"] >= MIN_OFFCUT_MM:
+            out.append({"x": shelf["x"] + trim, "y": shelf["y"] + trim, "w": w, "h": shelf["h"]})
+    h = usable_h - sheet["y"]
+    if h >= MIN_OFFCUT_MM:
+        out.append({"x": trim, "y": sheet["y"] + trim, "w": usable_w, "h": h})
+    return out
 
 
 def _place(x, y, w, h, p, trim):

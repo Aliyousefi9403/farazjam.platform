@@ -9,7 +9,8 @@ export function sheetSvg(sheet, sw, sh) {
       return svg('g', null,
         svg('rect', { class: 'pc', x: p.x, y: p.y, width: p.w, height: p.h, rx: 6 }),
         Math.min(p.w, p.h) > 160 ? svg('text', { x: p.x + p.w / 2, y: p.y + p.h / 2, 'text-anchor': 'middle', 'dominant-baseline': 'middle', style: 'font-size:' + fs + 'px' }, p.code) : null);
-    }));
+    }),
+    (sheet.leftovers || []).map(l => svg('rect', { class: 'left', x: l.x + 8, y: l.y + 8, width: Math.max(0, l.w - 16), height: Math.max(0, l.h - 16), rx: 10 })));
 }
 
 export default async function batch({ params, setTitle }) {
@@ -68,6 +69,25 @@ export default async function batch({ params, setTitle }) {
         h('div', null, h('div', { class: 'muted small' }, 'شیت لازم (تخمین)'), h('b', { style: { fontSize: '22px' } }, num(est.count) + ' شیت')),
         h('div', null, h('div', { class: 'muted small' }, 'بازده تخمینی'), h('b', { style: { fontSize: '22px' } }, num(est.yield_pct, 0) + '٪')))));
 
+    if (b.fill && b.fill.pieces.length && b.status === 'planned') {
+      el.appendChild(h('div', { class: 'card', style: { borderColor: 'var(--brand)', background: 'var(--brand-soft)' } },
+        h('div', { class: 'card-h' }, h('h3', null, '✦ جای خالی روی شیت‌ها: ' + num(b.fill.pieces.length) + ' قطعه دیگر بدون شیت اضافه جا می‌شود'),
+          hasRole('office') ? h('button', { class: 'btn primary sm', onclick: async () => {
+            try {
+              await api('/api/cutting/batches/' + id + '/add', { method: 'POST', body: { piece_ids: b.fill.pieces.map(p => p.id) } });
+              toast('اضافه شد — بازده ' + num(b.fill.yield_after, 0) + '٪', 'success'); load();
+            } catch (e) { toast(e.message, 'error'); }
+          } }, 'افزودن همه') : null),
+        h('div', { class: 'muted small', style: { marginBottom: '8px' } }, 'بازده از ' + num(b.fill.yield_before, 0) + '٪ به ' + num(b.fill.yield_after, 0) + '٪ می‌رسد، با همان ' + num(b.fill.sheets) + ' شیت.'),
+        h('div', { class: 'stage-chips' }, b.fill.pieces.map(p => h('span', { class: 'chip' }, h('b', { class: 'ltr' }, p.code), ' ', h('span', { class: 'ltr' }, size(p.width_mm, p.height_mm)), ' · ' + p.customer_name)))));
+    }
+    const leftovers = est.sheets.reduce((a, s) => a.concat(s.leftovers || []), []);
+    if (leftovers.length && b.status !== 'cancelled') {
+      el.appendChild(h('div', { class: 'card' }, h('h3', null, '▦ ته‌برش‌های قابل نگهداری بعد از این برش'),
+        h('p', { class: 'muted small' }, 'این تکه‌ها (کادر سبز در نقشه) بزرگ‌تر از ۳۰×۳۰ هستند. بعد از برش با دکمه «ثبت ته‌برش» در قفسه ثبت کنید تا برای سفارش‌های بعدی پیشنهاد شوند.'),
+        h('div', { class: 'stage-chips' }, leftovers.map(l => h('span', { class: 'chip ltr' }, size(Math.max(l.w, l.h), Math.min(l.w, l.h))))),
+        h('button', { class: 'btn sm', style: { marginTop: '10px' }, onclick: () => go('#/offcuts') }, 'ثبت ته‌برش')));
+    }
     if (b.offcut_suggestions.length && b.status === 'planned') {
       el.appendChild(h('div', { class: 'card', style: { borderColor: 'var(--green)' } },
         h('h3', null, '♻ این قطعه‌ها را می‌شود از ته‌برش‌های موجود برید'),

@@ -418,3 +418,10 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
   .sheet-print { box-shadow: none; margin: 0; padding: 0; max-width: none; }
   .print-only { display: block; }
 }
+
+/* Station-locked phones: no navigation, just the station */
+.app.kiosk .side, .app.kiosk .tabbar, .app.kiosk .topsearch, .app.kiosk .icon-btn { display: none !important; }
+.app.kiosk .content { padding-bottom: 24px; }
+.kiosk-hide { }
+.app.kiosk .kiosk-hide { display: none !important; }
+.sheet-svg rect.left { fill: none; stroke: var(--green); stroke-width: 8; stroke-dasharray: 40 24; }

@@ -1,6 +1,6 @@
 import { api, h, toLatin } from '../core.js';
 
-const DEMO = [['admin', '1111', 'مدیر سیستم'], ['manager', '4444', 'مدیریت'], ['office', '2222', 'دفتر'], ['floor', '3333', 'سالن تولید']];
+const DEMO = [['admin', '1111', 'مدیر سیستم'], ['manager', '4444', 'مدیریت'], ['office', '2222', 'دفتر'], ['floor', '3333', 'سالن تولید'], ['edge', '5555', 'گوشی قفل‌شده سنگ‌زنی']];
 
 export default function login({ demo, logo, onLogin }) {
   const user = h('input', { type: 'text', autocomplete: 'username', autocapitalize: 'off', spellcheck: false, dir: 'ltr', required: true });

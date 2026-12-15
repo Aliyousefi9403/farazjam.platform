@@ -12,6 +12,7 @@ const NAV = [
   ['#/furnace', 'کوره', '🔥', 'floor', true],
   ['#/dispatch', 'بارگیری', '⛟', 'floor', true],
   ['#/offcuts', 'ته‌برش‌ها', '▦', 'floor', false],
+  ['#/insights', 'هوش تولید', '✦', 'office', false],
   ['#/settings', 'تنظیمات', '⚙', 'floor', false],
 ];
 
@@ -35,6 +36,7 @@ const ROUTES = [
   [/^\/offcuts$/, 'offcuts', 'ته‌برش‌ها'],
   [/^\/search$/, 'search', 'جستجو'],
   [/^\/settings$/, 'settings', 'تنظیمات'],
+  [/^\/insights$/, 'insights', 'هوش تولید'],
   [/^\/print\/labels$/, 'print-labels', 'چاپ برچسب'],
   [/^\/print\/cutting\/(\d+)$/, 'print-cutting', 'لیست برش'],
   [/^\/print\/delivery\/(\d+)$/, 'print-delivery', 'برگه بارگیری'],
@@ -44,7 +46,14 @@ let shell = null;
 let current = null; // { view, hash }
 let online = true;
 
-function homeFor(user) { return user.role === 'floor' ? '#/scan' : '#/'; }
+function stationHome(user) { return user.station === 'tempering' ? '#/furnace' : '#/scan/' + user.station; }
+function homeFor(user) { return user.station ? stationHome(user) : user.role === 'floor' ? '#/scan' : '#/'; }
+// A phone locked to one station (kiosk) may only show that station's pages.
+function allowedForStation(user, path) {
+  if (!user.station) return true;
+  if (user.station === 'tempering') return /^\/furnace(\/\d+)?$/.test(path) || /^\/scan\/tempering$/.test(path);
+  return path === '/scan/' + user.station;
+}
 
 async function boot() {
   try {
@@ -101,7 +110,7 @@ function buildShell() {
     title, liveDot, liveText, links: [...navLinks, ...tabs, more],
     content: h('div', { class: 'content' }),
   };
-  root.appendChild(h('div', { class: 'app' },
+  root.appendChild(h('div', { class: 'app' + (u.station ? ' kiosk' : '') },
     h('aside', { class: 'side' },
       h('div', { class: 'brand' }, h('div', { class: 'brand-mark', html: LOGO }),
         h('div', null, h('b', null, (state.meta.config.company_name || 'فرازجام')), h('small', null, 'سامانه تولید شیشه سکوریت'))),
@@ -140,6 +149,7 @@ async function route() {
   if (!state.user || !shell) return;
   const seq = ++routeSeq;
   const { path, query } = parseHash();
+  if (!allowedForStation(state.user, path)) { location.hash = stationHome(state.user); return; }
   let found = null;
   for (const [re, mod, title] of ROUTES) {
     const m = path.match(re);

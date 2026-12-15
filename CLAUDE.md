@@ -14,13 +14,18 @@ Production tracking for a tempered-glass factory in Tehran (Faraz Jam). The UI i
 - `app/db.py`: SQLite (WAL). `Database.write()` = process-wide lock + `BEGIN IMMEDIATE` + bumps `meta.data_version`. Migrations are append-only: **add a new string to `MIGRATIONS`, never edit an old one.**
 - `app/domain.py`: all business rules (orders → pieces, routes, scanning, breakage/remakes, undo, cutting batches, furnace loads, deliveries, offcuts, dashboard). Functions take `conn` and a user id. Raise `DomainError("<Persian message>")`.
 - `app/admin.py`: users and glass types.
-- `app/auth.py`: PBKDF2 PINs, session tokens (only sha256 stored), login throttle.
-- `app/packing.py`: shelf-based sheet estimate (an estimate only; the real optimisation is Opty-Way's).
+- `app/auth.py`: PBKDF2 PINs, session tokens (only sha256 stored), login throttle, agent API keys (`fjk_…`, `Authorization: Bearer`). A key acts as role office, **GET only**, plus `POST /api/suggestions` when its scope is `suggest`.
+- Station lock: `users.station`. A locked user can scan or use the furnace only for that stage (`_check_station` in server.py), and the UI goes into kiosk mode.
+- `app/packing.py`: shelf-based sheet estimate (an estimate only; the real optimisation is Opty-Way's). Each sheet also lists `leftovers` (reusable offcut rectangles ≥ 300 mm).
+- `app/insights.py`: the smart layer, computed from `piece_events`: stage durations, order ETA forecast and at-risk flag, fill suggestions for a batch, queue yield, customers, breakage, Persian daily brief. `run_rules()` (hourly from `run.py`) writes deduped items into `suggestions`.
 - `app/server.py`: `ThreadingHTTPServer`, `@route(method, pattern, role, write)` decorators, JSON errors, static files with ETag, CSRF via the `X-FJ-Client: 1` header, session cookie `fj_session`.
 - `app/seed.py`: demo data generated through the domain functions with a moved clock (`domain.CLOCK`).
 - `web/js/app.js`: shell, hash router (`ROUTES`), live refresh (polls `/api/version` every 5 s and calls `view.refresh()`).
 - `web/js/core.js`: `api()`, the `h()` DOM builder, Jalali dates (`g2j/j2g/parseJalali`), formatting, toasts, beeps, dialogs, `qrSvg`.
 - `web/js/views/*.js`: one module per screen. Each default-exports `async (ctx) => ({ el, refresh?, destroy?, mounted? })`.
+
+## Agents
+`agents/` is a separate standard-library package that runs on another machine (laptop now, London GPU later). It reads `/api/agent/snapshot` and posts to `/api/suggestions`. LLM = local Ollama only (sanctions: no US cloud AI for the factory's operations). Agents **draft only**; a human approves in the insights screen.
 
 ## Domain model
 - Order → lines → **pieces**. A double-glazed line makes two panes per unit (`A`/`B`). Piece code: `<order_no>-<unit:02d>[A|B][R<n>]`.
@@ -38,5 +43,5 @@ Production tracking for a tempered-glass factory in Tehran (Faraz Jam). The UI i
 ## Roadmap (next phases)
 1. Opty-Way import: if Opty-Way 6.2 can import order files, write each cutting batch as an import file into a shared folder. The CSV export at `/api/cutting/batches/{id}/csv` is the starting point.
 2. Read-only Sepidar connector (customers, invoices) on a separate read-only SQL login.
-3. Cameras (NVR) in the app; ML on a GPU PC; a plate-reading gate (standalone ANPR camera + relay).
+3. Cameras (NVR) in the app; ML on a GPU PC; a plate-reading gate (standalone ANPR camera + relay). See `docs/CAMERAS.md`.
 4. Outbound VPN to the owner's PC in London; local LLM agents that **draft only** (a human approves anything outward; agents never move money).

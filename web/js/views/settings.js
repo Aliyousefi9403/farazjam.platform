@@ -10,8 +10,8 @@ export default async function settings() {
 
     // Quick links (mobile "more" menu)
     el.appendChild(h('div', { class: 'stations' },
-      [['#/cutting', '✂', 'برنامه برش'], ['#/offcuts', '▦', 'ته‌برش‌ها'], ['#/search', '⌕', 'جستجو'], ['#/scan?pick', '⌁', 'انتخاب ایستگاه'],
-        hasRole('office') ? ['#/orders', '☰', 'سفارش‌ها'] : null].filter(Boolean).map(([href, ico, label]) =>
+      [['#/insights', '✦', 'هوش تولید'], ['#/cutting', '✂', 'برنامه برش'], ['#/offcuts', '▦', 'ته‌برش‌ها'], ['#/search', '⌕', 'جستجو'], ['#/scan?pick', '⌁', 'انتخاب ایستگاه'],
+        hasRole('office') ? ['#/orders', '☰', 'سفارش‌ها'] : null].filter(x => x && (x[0] !== '#/insights' || hasRole('office'))).map(([href, ico, label]) =>
         h('button', { class: 'station-btn', onclick: () => go(href) }, h('div', { class: 'ico' }, ico), h('b', null, label)))));
 
     const theme = (() => { try { return localStorage.getItem('fj_theme') || 'auto'; } catch (e) { return 'auto'; } })();
@@ -48,34 +48,56 @@ export default async function settings() {
     if (hasRole('admin')) {
       const [users, backups] = await Promise.all([api('/api/users'), api('/api/admin/backups')]);
       const roleOpts = Object.entries(state.meta.roles).map(([value, label]) => ({ value, label }));
+      const stationOpts = [{ value: '', label: 'همه ایستگاه‌ها (قفل نیست)' }].concat(state.meta.stages.map(s => ({ value: s.code, label: 'فقط ' + s.name })));
       el.appendChild(h('div', { class: 'card' },
         h('div', { class: 'card-h' }, h('h3', null, 'کاربران'), h('button', { class: 'btn primary sm', onclick: async () => {
           const r = await promptDialog('کاربر جدید', [
             { name: 'full_name', label: 'نام و نام خانوادگی', required: true },
             { name: 'username', label: 'نام کاربری (انگلیسی)', required: true, placeholder: 'مثلاً reza' },
             { name: 'role', label: 'نقش', options: roleOpts, value: 'floor' },
+            { name: 'station', label: 'قفل ایستگاه (برای گوشی‌های اسکن)', options: stationOpts, value: '' },
             { name: 'pin', label: 'رمز (۴ تا ۱۲ رقم)', inputmode: 'numeric', required: true }]);
           if (!r) return;
           try { await api('/api/users', { method: 'POST', body: r }); toast('کاربر ساخته شد', 'success'); load(); } catch (e) { toast(e.message, 'error'); }
         } }, '+ کاربر')),
         h('p', { class: 'muted small' }, 'سالن تولید: فقط اسکن و کوره و بارگیری · دفتر: + ثبت سفارش · مدیریت: + تنظیمات · مدیر سیستم: همه چیز'),
         h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
-          h('thead', null, h('tr', null, ['نام', 'نام کاربری', 'نقش', 'آخرین ورود', 'وضعیت', ''].map(t => h('th', null, t)))),
+          h('thead', null, h('tr', null, ['نام', 'نام کاربری', 'نقش', 'ایستگاه', 'آخرین ورود', 'وضعیت', ''].map(t => h('th', null, t)))),
           h('tbody', null, users.items.map(x => h('tr', { style: { opacity: x.active ? 1 : 0.5 } },
             h('td', null, h('b', null, x.full_name)), h('td', { class: 'ltr' }, x.username), h('td', null, x.role_name),
+            h('td', null, x.station ? h('span', { class: 'badge brand' }, '🔒 ' + state.meta.stages.find(s => s.code === x.station).name) : '—'),
             h('td', { class: 'muted small' }, x.last_seen ? ago(x.last_seen) : '—'),
             h('td', null, x.active ? h('span', { class: 'badge green' }, 'فعال') : h('span', { class: 'badge gray' }, 'غیرفعال')),
             h('td', null, h('button', { class: 'btn ghost sm', onclick: async () => {
               const r = await promptDialog('ویرایش ' + x.full_name, [
                 { name: 'full_name', label: 'نام', value: x.full_name },
                 { name: 'role', label: 'نقش', options: roleOpts, value: x.role },
+                { name: 'station', label: 'قفل ایستگاه', options: stationOpts, value: x.station || '' },
                 { name: 'active', label: 'وضعیت', options: [{ value: '1', label: 'فعال' }, { value: '0', label: 'غیرفعال' }], value: x.active ? '1' : '0' },
                 { name: 'pin', label: 'رمز جدید (خالی = بدون تغییر)', inputmode: 'numeric' }]);
               if (!r) return;
-              const body = { full_name: r.full_name, role: r.role, active: r.active === '1' };
+              const body = { full_name: r.full_name, role: r.role, active: r.active === '1', station: r.station };
               if (r.pin) body.pin = r.pin;
               try { await api('/api/users/' + x.id, { method: 'PATCH', body }); toast('ذخیره شد', 'success'); load(); } catch (e) { toast(e.message, 'error'); }
             } }, 'ویرایش')))))))));
+
+      const tokens = await api('/api/admin/tokens');
+      el.appendChild(h('div', { class: 'card' },
+        h('div', { class: 'card-h' }, h('h3', null, 'کلیدهای دسترسی عامل‌های هوشمند'), h('button', { class: 'btn sm', onclick: async () => {
+          const r = await promptDialog('کلید جدید برای عامل', [{ name: 'name', label: 'نام عامل', placeholder: 'مثلاً production', required: true },
+            { name: 'scope', label: 'دسترسی', options: [{ value: 'suggest', label: 'خواندن + ثبت پیشنهاد' }, { value: 'read', label: 'فقط خواندن' }] }]);
+          if (!r) return;
+          try {
+            const t = await api('/api/admin/tokens', { method: 'POST', body: r });
+            await promptDialog('این کلید را الان کپی کنید (دوباره نمایش داده نمی‌شود)', [{ name: 'k', label: 'کلید', value: t.token }], { ok: 'کپی کردم' });
+            load();
+          } catch (e) { toast(e.message, 'error'); }
+        } }, '+ کلید')),
+        h('p', { class: 'muted small' }, 'عامل‌ها (روی کامپیوتر شما در لندن یا لپ‌تاپ) با این کلید فقط می‌خوانند و پیشنهاد می‌دهند؛ هیچ تغییری در سفارش یا پول نمی‌دهند. هر پیشنهاد در «هوش تولید» منتظر تأیید است.'),
+        tokens.items.length ? h('div', { class: 'feed' }, tokens.items.map(t => h('div', { class: 'feed-item', style: { opacity: t.active ? 1 : 0.5 } },
+          h('b', { style: { flex: 1 } }, t.name), h('span', { class: 'badge' }, t.scope === 'read' ? 'فقط خواندن' : 'خواندن + پیشنهاد'),
+          h('span', { class: 'muted small' }, t.last_used ? 'آخرین استفاده ' + ago(t.last_used) : 'استفاده نشده'),
+          t.active ? h('button', { class: 'btn ghost sm', onclick: async () => { await api('/api/admin/tokens/' + t.id + '/revoke', { method: 'POST' }); load(); } }, 'باطل') : h('span', { class: 'muted small' }, 'باطل شده')))) : null));
 
       el.appendChild(h('div', { class: 'card' },
         h('div', { class: 'card-h' }, h('h3', null, 'پشتیبان‌گیری'), h('button', { class: 'btn sm', onclick: async () => {

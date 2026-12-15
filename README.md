@@ -41,5 +41,12 @@ Any always-on Windows PC on the LAN. **Not the cutting-machine PC.** Preferably 
 - **QR content:** `1-<id>` for pieces, `2-<id>` for offcuts. Only digits and a dash, so a USB/Bluetooth scanner works even when Windows is set to a Persian keyboard.
 - **Scanners:** any USB or Bluetooth scanner in keyboard mode with an Enter suffix. A phone camera also works on `https://` or on `localhost`. With plain `http://` over WiFi, phones should use a Bluetooth scanner, or switch `qr_mode` to `url` so the phone's own camera app opens the piece page.
 
+## Smart layer and agents
+- **هوش تولید** (insights): daily brief, order ETA forecast, at-risk orders, yield per glass type, breakage analysis and a suggestions inbox (approve/dismiss).
+- Cutting batch page: *fill suggestions*, i.e. other queued pieces of the same glass that fit on the sheets already being cut (less waste), plus the reusable offcuts left over.
+- `agents/`: production, sales, finance and marketing agents that run on a laptop or GPU PC with a read-only key. They only draft. See `agents/README.md`.
+
+Deploy steps: **docs/DEPLOY.md**. Cameras/ML plan: **docs/CAMERAS.md**.
+
 ## For developers
 See `CLAUDE.md`. Run the tests with: `python -m unittest discover -s tests -v`
