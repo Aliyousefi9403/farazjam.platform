@@ -664,6 +664,12 @@ def api_agent_snapshot(req):
         return insights.agent_snapshot(conn, req.cfg)
 
 
+@route("POST", "/api/admin/customers/import", role="admin", write=True)
+def api_customers_import(req):
+    with req.db.write() as conn:
+        return admin.import_customers(conn, req.user["id"], req.json().get("text"))
+
+
 @route("GET", "/api/admin/tokens", role="admin")
 def api_tokens(req):
     with req.db.read() as conn:

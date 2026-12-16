@@ -81,6 +81,21 @@ export default async function settings() {
               try { await api('/api/users/' + x.id, { method: 'PATCH', body }); toast('ذخیره شد', 'success'); load(); } catch (e) { toast(e.message, 'error'); }
             } }, 'ویرایش')))))))));
 
+      const fileIn = h('input', { type: 'file', accept: '.csv,.txt', style: { display: 'none' }, onchange: async e => {
+        const f = e.target.files[0]; if (!f) return;
+        const buf = await f.arrayBuffer();
+        let text = new TextDecoder('utf-8').decode(buf);
+        if (text.includes('\uFFFD')) text = new TextDecoder('windows-1256').decode(buf);
+        try {
+          const r = await api('/api/admin/customers/import', { method: 'POST', body: { text } });
+          toast(num(r.added) + ' مشتری جدید، ' + num(r.updated) + ' به‌روز شد (ستون نام: ' + r.columns.name + ')', 'success');
+        } catch (err) { toast(err.message, 'error'); }
+        e.target.value = '';
+      } });
+      el.appendChild(h('div', { class: 'card' },
+        h('div', { class: 'card-h' }, h('h3', null, 'ورود مشتری‌ها از سپیدار'), h('button', { class: 'btn sm', onclick: () => fileIn.click() }, '⬆ انتخاب فایل CSV'), fileIn),
+        h('p', { class: 'muted small' }, 'در سپیدار فهرست طرف‌حساب‌ها (مشتری‌ها) را به اکسل ببرید، در اکسل Save As ← «CSV UTF-8» بزنید و اینجا انتخاب کنید. ستون‌های نام، تلفن/موبایل، آدرس و کد خودکار پیدا می‌شوند. مشتری تکراری دوباره ساخته نمی‌شود. هیچ چیزی در سپیدار تغییر نمی‌کند.')));
+
       const tokens = await api('/api/admin/tokens');
       el.appendChild(h('div', { class: 'card' },
         h('div', { class: 'card-h' }, h('h3', null, 'کلیدهای دسترسی عامل‌های هوشمند'), h('button', { class: 'btn sm', onclick: async () => {

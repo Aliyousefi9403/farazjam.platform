@@ -194,6 +194,26 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(d["orders"]["open"], 1)
 
 
+class CustomerImportTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp, self.cfg, self.db = make_env()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_import_csv(self):
+        text = "\ufeffکد,نام طرف حساب,تلفن همراه,آدرس\n101,آقای کریمی,09120000000,تهران\n102,شرکت نوین,,\n,,,\n"
+        with self.db.write() as conn:
+            r = admin.import_customers(conn, 1, text)
+            again = admin.import_customers(conn, 1, text.replace(",,,\n", "") + "103;x\n")
+        self.assertEqual(r["added"], 2)
+        self.assertEqual(again["added"], 0)
+        with self.db.read() as conn:
+            row = conn.execute("SELECT * FROM customers WHERE name = 'آقای کریمی'").fetchone()
+        self.assertEqual(row["phone"], "09120000000")
+        self.assertIn("101", row["notes"])
+
+
 class OptyWayTests(unittest.TestCase):
     def setUp(self):
         self.tmp, self.cfg, self.db = make_env()

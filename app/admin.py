@@ -122,3 +122,76 @@ def set_glass_type_active(conn, actor_id, type_id: int, active: bool) -> None:
     if not conn.execute("SELECT 1 FROM glass_types WHERE id = ?", (type_id,)).fetchone():
         raise NotFound("نوع شیشه پیدا نشد")
     conn.execute("UPDATE glass_types SET active = ? WHERE id = ?", (1 if active else 0, type_id))
+
+
+# --------------------------------------------------------------------------- #
+# Customer import (e.g. the customer list exported from Sepidar to Excel → CSV)
+# --------------------------------------------------------------------------- #
+
+_NAME_KEYS = ("نام", "name", "عنوان", "طرف حساب", "مشتری", "نام و نام خانوادگی", "شرح")
+_PHONE_KEYS = ("موبایل", "تلفن همراه", "همراه", "تلفن", "phone", "mobile", "tel")
+_ADDR_KEYS = ("آدرس", "نشانی", "address")
+_CODE_KEYS = ("کد", "code", "شماره")
+
+
+def _pick(header, keys):
+    norm = [h.strip().lower().replace("‌", " ") for h in header]
+    for k in keys:  # exact match first, then "contains"
+        for i, h in enumerate(norm):
+            if h == k:
+                return i
+    for k in keys:
+        for i, h in enumerate(norm):
+            if k in h:
+                return i
+    return None
+
+
+def import_customers(conn, actor_id, text: str) -> dict:
+    """Import customers from CSV text. Existing names are kept; empty phone/address are filled in."""
+    import csv
+    import io
+    text = (text or "").lstrip("﻿")
+    if not text.strip():
+        raise DomainError("فایل خالی است")
+    sample = text[:4096]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+    except csv.Error:
+        dialect = csv.excel
+    rows = [r for r in csv.reader(io.StringIO(text), dialect) if any(c.strip() for c in r)]
+    if len(rows) < 2:
+        raise DomainError("فایل باید یک سطر عنوان و حداقل یک مشتری داشته باشد")
+    header = rows[0]
+    ni = _pick(header, _NAME_KEYS)
+    if ni is None:
+        raise DomainError("ستون «نام» در سطر اول فایل پیدا نشد")
+    pi, ai, ci = _pick(header, _PHONE_KEYS), _pick(header, _ADDR_KEYS), _pick(header, _CODE_KEYS)
+    if ci == ni:
+        ci = None
+    added = updated = skipped = 0
+    for r in rows[1:]:
+        get = lambda i: (r[i].strip() if i is not None and i < len(r) else "")
+        name = " ".join(get(ni).split())[:120]
+        if not name:
+            skipped += 1
+            continue
+        phone, addr, code = get(pi)[:40], get(ai)[:300], get(ci)[:40]
+        notes = ("کد سپیدار: " + code) if code else None
+        ex = conn.execute("SELECT id, phone, address FROM customers WHERE name = ?", (name,)).fetchone()
+        if ex:
+            if (phone and not ex["phone"]) or (addr and not ex["address"]):
+                conn.execute("UPDATE customers SET phone = COALESCE(NULLIF(phone, ''), ?), "
+                             "address = COALESCE(NULLIF(address, ''), ?) WHERE id = ?",
+                             (phone or None, addr or None, ex["id"]))
+                updated += 1
+            else:
+                skipped += 1
+            continue
+        conn.execute("INSERT INTO customers(name, phone, address, notes, created_at) VALUES (?, ?, ?, ?, ?)",
+                     (name, phone or None, addr or None, notes, utcnow()))
+        added += 1
+    log_activity(conn, actor_id, "admin", "ورود مشتری‌ها از فایل: %d جدید، %d به‌روز" % (added, updated))
+    return {"added": added, "updated": updated, "skipped": skipped,
+            "columns": {"name": header[ni], "phone": header[pi] if pi is not None else None,
+                        "address": header[ai] if ai is not None else None}}

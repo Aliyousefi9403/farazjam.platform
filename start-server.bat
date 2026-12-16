@@ -4,6 +4,10 @@ title Faraz Jam platform
 cd /d "%~dp0"
 set PY=python\python.exe
 if not exist "%PY%" set PY=python
+echo.
+echo Open this on phones and other PCs (same network):
+for /f "tokens=2 delims=:" %%a in ('ipconfig ^| findstr /c:"IPv4"') do for /f "tokens=*" %%b in ("%%a") do echo    http://%%b:8000
+echo.
 :loop
 echo Starting Faraz Jam platform...
 "%PY%" run.py %*
