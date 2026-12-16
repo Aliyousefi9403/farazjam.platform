@@ -3,3 +3,4 @@ data-demo/
 __pycache__/
 *.pyc
 config.json
+tools/fjkey.txt

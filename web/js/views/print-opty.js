@@ -65,6 +65,7 @@ export default async function printOpty({ params }) {
   function toolbar() {
     return h('div', { class: 'print-toolbar' }, h('b', null, 'ارسال به دستگاه برش · برنامه ' + fa(r.batch_no)),
       h('span', { class: 'muted small' }, fa(r.codes.length) + ' کد'),
+      h('span', { class: 'badge', title: 'برای type-batch.bat روی لپ‌تاپ دفتر' }, 'شماره برای تایپ خودکار: ' + id),
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn ghost', onclick: () => history.back() }, 'بازگشت'),
       h('button', { class: 'btn', onclick: screenMode }, '📱 یکی‌یکی روی صفحه'),
