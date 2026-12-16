@@ -3,6 +3,11 @@
 # It reads NO business rows and changes NOTHING. Output: sepidar-structure.txt next to this script.
 # Run on the Sepidar server with: sepidar-discover.bat (or: powershell -ExecutionPolicy Bypass -File sepidar-discover.ps1)
 
+param(
+  [string]$Server = "",     # e.g. 192.168.1.150 or 192.168.1.150\SEPIDAR ; empty = this computer
+  [string]$User = "",       # SQL login (empty = Windows login)
+  [string]$Password = ""
+)
 $ErrorActionPreference = "Continue"
 $out = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "sepidar-structure.txt"
 $lines = New-Object System.Collections.ArrayList
@@ -11,8 +16,9 @@ function W($t) { [void]$lines.Add([string]$t); Write-Host $t }
 W ("Faraz Jam Sepidar structure report - " + (Get-Date -Format "yyyy-MM-dd HH:mm") + " - computer " + $env:COMPUTERNAME)
 W ""
 
-# 1. Instances from the registry
+# 1. Instances from the registry (only when run on the server itself)
 $instances = @()
+if (-not $Server) {
 $reg = "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL"
 try {
   $props = Get-ItemProperty $reg -ErrorAction Stop
@@ -27,10 +33,12 @@ try {
   }
 } catch { W "No SQL Server instances found in the registry (try running as Administrator)." }
 try { $b = Get-Service SQLBrowser -ErrorAction Stop; W ("SQL Browser service: " + $b.Status) } catch { W "SQL Browser service: not found" }
+}
 W ""
 
 function Q($server, $db, $sql) {
-  $cn = New-Object System.Data.SqlClient.SqlConnection("Server=$server;Database=$db;Integrated Security=SSPI;Connect Timeout=10;Application Name=FarazJam-ReadOnly-Discovery")
+  if ($script:User) { $auth = "User ID=" + $script:User + ";Password=" + $script:Password } else { $auth = "Integrated Security=SSPI" }
+  $cn = New-Object System.Data.SqlClient.SqlConnection("Server=$server;Database=$db;$auth;Connect Timeout=10;Application Name=FarazJam-ReadOnly-Discovery")
   $cn.Open()
   try {
     $cmd = $cn.CreateCommand(); $cmd.CommandTimeout = 60
@@ -42,8 +50,11 @@ function Q($server, $db, $sql) {
   } finally { $cn.Close() }
 }
 
-foreach ($inst in $instances) {
-  if ($inst -eq "MSSQLSERVER") { $server = "localhost" } else { $server = "localhost\" + $inst }
+$targets = @()
+if ($Server) { $targets += $Server } else {
+  foreach ($inst in $instances) { if ($inst -eq "MSSQLSERVER") { $targets += "localhost" } else { $targets += ("localhost\" + $inst) } }
+}
+foreach ($server in $targets) {
   W ("===== Server " + $server + " =====")
   try {
     $v = Q $server "master" "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(50)) AS v, CAST(SERVERPROPERTY('Edition') AS nvarchar(100)) AS e"
