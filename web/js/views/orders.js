@@ -33,7 +33,7 @@ export default async function orders({ query }) {
     const r = await api('/api/orders?status=' + status + '&q=' + encodeURIComponent(q));
     clear(list);
     count.textContent = num(r.items.length) + ' سفارش';
-    if (!r.items.length) list.appendChild(empty('سفارشی پیدا نشد', '☰'));
+    if (!r.items.length) list.appendChild(empty('سفارشی پیدا نشد', ''));
     for (const o of r.items) list.appendChild(orderCard(o));
   }
 

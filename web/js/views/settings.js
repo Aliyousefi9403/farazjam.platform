@@ -1,4 +1,5 @@
-import { api, h, clear, num, fa, go, toast, promptDialog, state, hasRole, ago, when, toLatin, qrSvg } from '../core.js';
+import { api, h, clear, num, fa, go, toast, promptDialog, confirmDialog, state, hasRole, ago, when, toLatin, qrSvg } from '../core.js';
+import { icon } from '../icons.js';
 
 export default async function settings() {
   const el = h('div', { class: 'stack' });
@@ -8,11 +9,14 @@ export default async function settings() {
     const u = state.user;
     el.appendChild(h('div', { class: 'page-h' }, h('div', null, h('h1', null, 'تنظیمات'), h('div', { class: 'sub' }, u.full_name + ' · ' + u.role_name))));
 
-    // Quick links (mobile "more" menu)
+    // Quick links (mobile "more" menu), only what this role may open
+    const R = u.role, prod = R !== 'office', mgmt = hasRole('manager');
     el.appendChild(h('div', { class: 'stations' },
-      [['#/insights', '✦', 'هوش تولید'], ['#/cutting', '✂', 'برنامه برش'], ['#/offcuts', '▦', 'ته‌برش‌ها'], ['#/search', '⌕', 'جستجو'], ['#/scan?pick', '⌁', 'انتخاب ایستگاه'],
-        hasRole('office') ? ['#/orders', '☰', 'سفارش‌ها'] : null, hasRole('manager') ? ['#/cameras', '◉', 'دوربین‌ها'] : null].filter(x => x && (x[0] !== '#/insights' || hasRole('office'))).map(([href, ico, label]) =>
-        h('button', { class: 'station-btn', onclick: () => go(href) }, h('div', { class: 'ico' }, ico), h('b', null, label)))));
+      [mgmt && ['#/finance', 'finance', 'فروش و مالی'], mgmt && ['#/insights', 'insights', 'هوش تولید'], mgmt && ['#/cameras', 'camera', 'دوربین‌ها'],
+        prod && ['#/cutting', 'cutting', 'برنامه برش'], prod && ['#/furnace', 'furnace', 'کوره'], prod && ['#/offcuts', 'offcuts', 'ته‌برش‌ها'],
+        hasRole('office') && ['#/orders', 'orders', 'سفارش‌ها'], hasRole('office') && ['#/orders/new', 'plus', 'سفارش جدید'],
+        ['#/dispatch', 'dispatch', 'بارگیری'], ['#/search', 'search', 'جستجو']].filter(Boolean).map(([href, ico, label]) =>
+        h('button', { class: 'station-btn', onclick: () => go(href) }, h('div', { class: 'ico' }, icon(ico, 24)), h('b', null, label)))));
 
     const theme = (() => { try { return localStorage.getItem('fj_theme') || 'auto'; } catch (e) { return 'auto'; } })();
     el.appendChild(h('div', { class: 'card' }, h('h3', { style: { marginBottom: '10px' } }, 'حساب من'),
@@ -30,6 +34,8 @@ export default async function settings() {
         } }, l))),
         h('button', { class: 'btn ghost', style: { color: 'var(--red)' }, onclick: () => window.dispatchEvent(new Event('fj:logout-click')) }, 'خروج از حساب'))));
 
+    if (hasRole('office')) await printCards();
+
     if (hasRole('manager')) {
       const gt = await api('/api/glass-types');
       const inp = h('input', { type: 'text', placeholder: 'نوع جدید، مثلاً «رفلکس نقره‌ای»' });
@@ -44,6 +50,8 @@ export default async function settings() {
           try { await api('/api/glass-types', { method: 'POST', body: { name: inp.value } }); state.meta = await api('/api/meta'); load(); } catch (ex) { toast(ex.message, 'error'); }
         } }, h('div', { style: { flex: 1 } }, inp), h('button', { class: 'btn', type: 'submit' }, 'افزودن'))));
     }
+
+    if (hasRole('admin')) await stationCards();
 
     if (hasRole('admin')) {
       const [users, backups] = await Promise.all([api('/api/users'), api('/api/admin/backups')]);
@@ -65,7 +73,7 @@ export default async function settings() {
           h('thead', null, h('tr', null, ['نام', 'نام کاربری', 'نقش', 'ایستگاه', 'آخرین ورود', 'وضعیت', ''].map(t => h('th', null, t)))),
           h('tbody', null, users.items.map(x => h('tr', { style: { opacity: x.active ? 1 : 0.5 } },
             h('td', null, h('b', null, x.full_name)), h('td', { class: 'ltr' }, x.username), h('td', null, x.role_name),
-            h('td', null, x.station ? h('span', { class: 'badge brand' }, '🔒 ' + state.meta.stages.find(s => s.code === x.station).name) : '—'),
+            h('td', null, x.station ? h('span', { class: 'badge brand' }, (state.meta.stages_all.find(s => s.code === x.station) || { name: x.station }).name + (state.meta.stages.some(s => s.code === x.station) ? '' : ' (خاموش)')) : '—'),
             h('td', { class: 'muted small' }, x.last_seen ? ago(x.last_seen) : '—'),
             h('td', null, x.active ? h('span', { class: 'badge green' }, 'فعال') : h('span', { class: 'badge gray' }, 'غیرفعال')),
             h('td', null, h('button', { class: 'btn ghost sm', onclick: async () => {
@@ -191,6 +199,82 @@ export default async function settings() {
           h('span', { class: 'muted small' }, num(b.size / 1024, 0) + ' KB · ' + ago(b.modified)))))));
     }
     el.appendChild(h('div', { class: 'muted small', style: { textAlign: 'center' } }, 'نسخه ' + state.meta.version));
+  }
+
+  async function printCards() {
+    const [jobs, lab] = await Promise.all([api('/api/print/jobs?limit=12'), api('/api/settings/labels')]);
+    const JOB = { queued: ['در صف', 'amber'], done: ['چاپ شد', 'green'], failed: ['خطا', 'red'], cancelled: ['لغو شد', ''] };
+    const ls = lab.settings;
+    const modeBtn = (k, t, d) => h('label', { class: ls.trigger === k ? 'on' : '' },
+      h('input', { type: 'radio', name: 'lt', checked: ls.trigger === k, disabled: !hasRole('manager'), onchange: async () => {
+        try { await api('/api/settings/labels', { method: 'POST', body: { trigger: k } }); toast('ذخیره شد', 'success'); load(); } catch (e) { toast(e.message, 'error'); }
+      } }), h('div', null, h('b', null, t), h('div', { class: 'muted small' }, d)));
+    el.appendChild(h('div', { class: 'card' },
+      h('div', { class: 'card-h' }, h('h3', null, 'چاپ برچسب')),
+      h('div', { class: 'switch-list' },
+        modeBtn('order', 'هم‌زمان با ثبت سفارش', 'هر سفارش که ثبت شود، برچسب‌هایش به ترتیب ثبت چاپ می‌شود (حالت فعلی کارخانه).'),
+        modeBtn('batch', 'ورق به ورق، از برنامه برش', 'با ثبت سفارش چیزی چاپ نمی‌شود. در صفحه برنامه برش «چاپ همه به ترتیب ورق» را بزنید: برای هر ورق یک برچسب سیاه «ورق ۱ از N» و بعد برچسب‌های همان ورق.')),
+      h('h3', { style: { margin: '16px 0 8px' } }, 'آخرین چاپ‌ها'),
+      jobs.items.length ? h('div', { class: 'feed' }, jobs.items.map(j => h('div', { class: 'feed-item' },
+        h('span', { class: 'badge ' + (JOB[j.status] || ['', ''])[1] }, (JOB[j.status] || [j.status])[0]),
+        h('div', { style: { flex: 1, minWidth: 0 } }, j.title + ' · ' + fa(j.count) + ' برچسب',
+          j.error ? h('div', { class: 'small', style: { color: 'var(--red)' } }, j.error) : null),
+        h('span', { class: 'muted small' }, ago(j.done_at || j.created_at)),
+        j.status === 'queued' || j.status === 'failed' ? h('button', { class: 'btn ghost sm', onclick: async () => {
+          try { await api('/api/print/jobs/' + j.id + '/cancel', { method: 'POST' }); load(); } catch (e) { toast(e.message, 'error'); }
+        } }, 'لغو') : null,
+        j.status !== 'queued' ? h('button', { class: 'btn ghost sm', onclick: async () => {
+          try { await api('/api/print/jobs/' + j.id + '/retry', { method: 'POST' }); toast('دوباره در صف چاپ', 'success'); load(); } catch (e) { toast(e.message, 'error'); }
+        } }, 'چاپ دوباره') : null))) : h('div', { class: 'empty' }, 'هنوز چیزی چاپ نشده')));
+  }
+
+  async function stationCards() {
+    // Which stations this factory really uses. Cutting is always on.
+    const all = state.meta.stages_all || [];
+    const on = new Set(all.filter(s => s.on).map(s => s.code));
+    el.appendChild(h('div', { class: 'card' },
+      h('div', { class: 'card-h' }, h('h3', null, 'ایستگاه‌های فعال')),
+      h('div', { class: 'muted small', style: { marginBottom: '10px' } }, 'فقط ایستگاه‌هایی که روشن باشند در مسیر قطعه‌ها، اسکن و داشبورد می‌آیند. قطعه‌هایی که الان پشت ایستگاهِ خاموش‌شده مانده‌اند خودکار به ایستگاه بعدی می‌روند.'),
+      h('div', { class: 'switch-list' }, all.map(s => h('label', { class: on.has(s.code) ? 'on' : '' },
+        h('input', { type: 'checkbox', checked: on.has(s.code), disabled: s.code === 'cutting', onchange: async e => {
+          if (e.target.checked) on.add(s.code); else on.delete(s.code);
+          try {
+            const r = await api('/api/settings/stages', { method: 'POST', body: { stages: [...on] } });
+            state.meta = await api('/api/meta');
+            toast('ذخیره شد' + (r.rerouted ? ' · ' + fa(r.rerouted) + ' قطعه جابه‌جا شد' : ''), 'success'); load();
+          } catch (ex) { toast(ex.message, 'error'); load(); }
+        } }), h('b', null, s.name), s.code === 'cutting' ? h('span', { class: 'muted small' }, 'همیشه روشن') : null)))));
+
+    // Standalone Wi-Fi scanners: each one belongs to a station and completes that stage on every scan.
+    const sc = await api('/api/scanners');
+    const host = location.hostname;
+    const port = location.port || '80';
+    el.appendChild(h('div', { class: 'card' },
+      h('div', { class: 'card-h' }, h('h3', null, 'اسکنرهای وای‌فای'),
+        h('button', { class: 'btn primary sm', onclick: async () => {
+          const r = await promptDialog('اسکنر جدید', [
+            { name: 'name', label: 'نام (مثلاً «اسکنر کوره»)', required: true },
+            { name: 'station', label: 'ایستگاه', options: state.meta.stages.map(s => ({ value: s.code, label: s.name })), value: state.meta.stages[0].code },
+            { name: 'ip', label: 'IP ثابت اسکنر (فقط برای حالت TCP، اختیاری)', placeholder: '192.168.1.60' }]);
+          if (!r) return;
+          try {
+            const c = await api('/api/scanners', { method: 'POST', body: r });
+            const url = 'http://' + host + ':' + port + '/api/device/scan?key=' + c.key + '&code=';
+            await confirmDialog('اسکنر ساخته شد', 'این آدرس را در تنظیمات HTTP اسکنر بگذارید (کد بارکد به انتهایش اضافه می‌شود). کلید فقط همین یک بار نشان داده می‌شود.',
+              { ok: 'یادداشت کردم', body: h('div', { class: 'stack' }, h('div', { class: 'keybox' }, url),
+                h('div', { class: 'muted small' }, 'یا حالت TCP: سرور ' + host + ' پورت ' + fa(sc.tcp_port) + ' (اسکنر از روی IP شناخته می‌شود).')) });
+            load();
+          } catch (e) { toast(e.message, 'error'); }
+        } }, icon('plus', 16), 'افزودن اسکنر')),
+      h('div', { class: 'muted small', style: { marginBottom: '10px' } }, 'هر اسکن = تمام شدن آن ایستگاه برای آن قطعه، بدون گوشی و کامپیوتر. اسکنر باید HTTP (GET/POST) یا «TCP client» داشته باشد.'),
+      sc.items.length ? h('div', { class: 'feed' }, sc.items.map(x => h('div', { class: 'feed-item' },
+        icon('wifi', 18),
+        h('div', { style: { flex: 1, minWidth: 0 } }, h('b', null, x.name), ' · ' + (state.meta.stages_all.find(s => s.code === x.station) || { name: x.station }).name,
+          x.ip ? h('span', { class: 'muted small ltr' }, ' ' + x.ip) : null,
+          h('div', { class: 'muted small' }, x.last_seen ? 'آخرین اسکن ' + ago(x.last_seen) + ' · ' + (x.last_result || '') + ' · ' + fa(x.scans) + ' اسکن' : 'هنوز اسکنی نیامده')),
+        h('button', { class: 'btn ghost sm', onclick: async () => {
+          try { await api('/api/scanners/' + x.id, { method: 'PATCH', body: { active: !x.active } }); load(); } catch (e) { toast(e.message, 'error'); }
+        } }, x.active ? 'غیرفعال کن' : 'فعال کن')))) : h('div', { class: 'empty' }, 'هنوز اسکنری تعریف نشده')));
   }
 
   await load();

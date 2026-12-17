@@ -19,11 +19,11 @@ export default async function delivery({ params, setTitle }) {
             { planned: 'آماده بارگیری', dispatched: 'ارسال شد ' + when(d.dispatched_at), cancelled: 'لغو' }[d.status])),
           h('div', { class: 'muted' }, (d.vehicle || 'خودرو نامشخص') + (d.driver ? ' · ' + d.driver : ''))),
         h('div', { class: 'row' },
-          h('button', { class: 'btn', onclick: () => go('#/print/delivery/' + id) }, '🖨 برگه بارگیری'),
+          h('button', { class: 'btn', onclick: () => go('#/print/delivery/' + id) }, 'برگه بارگیری'),
           d.status === 'planned' ? h('button', { class: 'btn primary', onclick: async () => {
             if (!await confirmDialog('ارسال بارگیری ' + fa(d.delivery_no) + '؟', num(d.pieces) + ' قطعه به وضعیت «ارسال شده» می‌رود.', { ok: 'ثبت ارسال' })) return;
             try { await api('/api/deliveries/' + id + '/dispatch', { method: 'POST' }); toast('ارسال ثبت شد', 'success'); load(); } catch (e) { toast(e.message, 'error'); }
-          } }, '⛟ ثبت ارسال') : null,
+          } }, 'ثبت ارسال') : null,
           d.status === 'planned' && hasRole('office') ? h('button', { class: 'btn ghost', style: { color: 'var(--red)' }, onclick: async () => {
             if (!await confirmDialog('لغو این بارگیری؟', 'سفارش‌ها دوباره در لیست آماده ارسال قرار می‌گیرند.', { ok: 'لغو', danger: true })) return;
             try { await api('/api/deliveries/' + id + '/cancel', { method: 'POST' }); go('#/dispatch'); } catch (e) { toast(e.message, 'error'); }
@@ -34,13 +34,13 @@ export default async function delivery({ params, setTitle }) {
         h('div', null, h('b', null, num(d.m2, 1)), h('span', { class: 'muted small' }, 'متر مربع')),
         h('div', { class: d.over_capacity ? 'miss' : '' }, h('b', null, num(d.total_kg)), h('span', { class: 'muted small' },
           'کیلوگرم' + (d.capacity_kg ? ' از ' + num(d.capacity_kg) : '')))),
-      d.over_capacity ? h('div', { class: 'outbox', style: { marginTop: '12px', background: 'var(--red-soft)', color: 'var(--red)' } }, '⚠ وزن بار از ظرفیت خودرو بیشتر است') : null));
+      d.over_capacity ? h('div', { class: 'outbox', style: { marginTop: '12px', background: 'var(--red-soft)', color: 'var(--red)' } }, 'وزن بار از ظرفیت خودرو بیشتر است') : null));
 
     el.appendChild(h('div', { class: 'grid g2', style: { alignItems: 'start' } },
       h('div', { class: 'card' }, h('h3', { style: { marginBottom: '10px' } }, 'مسیر (ترتیب تحویل)'),
         h('div', { class: 'truck' }, d.stops.map(s => h('div', { class: 'u' }, h('span', { class: 'seq' }, fa(s.stop_no)),
           h('div', null, h('b', null, s.customer_name), h('div', { class: 'muted small' }, 'سفارش ' + fa(s.order_no) + (s.address ? ' · ' + s.address : ''))),
-          s.customer_phone ? h('a', { href: 'tel:' + s.customer_phone, class: 'btn sm' }, '☎') : h('span'))))),
+          s.customer_phone ? h('a', { href: 'tel:' + s.customer_phone, class: 'btn sm' }, '') : h('span'))))),
       h('div', { class: 'card' }, h('h3', null, 'ترتیب چیدن در کامیون'),
         h('p', { class: 'muted small', style: { margin: '4px 0 10px' } }, 'شماره ۱ اول بار زده می‌شود (ته کامیون). مقصد آخر اول بار می‌شود؛ شیشه‌های بزرگ‌تر کنار هم و به بدنه.'),
         h('div', { class: 'truck' }, d.plan.map(u => h('div', { class: 'u' }, h('span', { class: 'seq' }, fa(u.seq)),

@@ -1,5 +1,6 @@
 import { api, h, clear, num, fa, jdate, dueLabel, when, go, progressBar, stateBadge, size, stageName, toast, confirmDialog,
   promptDialog, parseJalali, toLatin, hasRole, STAGE_ICON } from '../core.js';
+import { icon } from '../icons.js';
 
 export function routeChips(route, current, status) {
   const out = [];
@@ -57,7 +58,9 @@ export default async function order({ params, setTitle }) {
   function render(o) {
     clear(el);
     const canEdit = hasRole('office') && !o.cancelled;
-    const spec = l => l.kind === 'double'
+    const spec = l => l.kind === 'double' && l.laminated
+      ? 'لمینت: ' + fa(l.a_thickness) + ' ' + l.a_type + (l.a_tempered ? ' سکوریت' : '') + ' + ' + fa(l.b_thickness) + ' ' + l.b_type + (l.b_tempered ? ' سکوریت' : '')
+      : l.kind === 'double'
       ? 'دوجداره: ' + fa(l.a_thickness) + ' ' + l.a_type + (l.a_tempered ? ' سکوریت' : '') + ' + اسپیسر ' + fa(l.spacer_mm) + ' + ' + fa(l.b_thickness) + ' ' + l.b_type + (l.b_tempered ? ' سکوریت' : '')
       : fa(l.a_thickness) + ' میل ' + l.a_type + (l.a_tempered ? ' سکوریت' : '');
 
@@ -68,9 +71,13 @@ export default async function order({ params, setTitle }) {
             o.priority ? h('span', { class: 'badge amber' }, 'فوری') : null, o.late ? h('span', { class: 'badge red' }, 'دیرکرد') : null),
           h('div', { style: { fontSize: '18px', fontWeight: 700, marginTop: '4px' } },
             h('a', { href: '#/customers/' + o.customer_id }, o.customer_name)),
-          o.customer_phone ? h('a', { href: 'tel:' + o.customer_phone, class: 'ltr', style: { fontWeight: 700 } }, '☎ ' + fa(o.customer_phone)) : null),
+          o.customer_phone ? h('a', { href: 'tel:' + o.customer_phone, class: 'ltr', style: { fontWeight: 700 } }, '' + fa(o.customer_phone)) : null),
         h('div', { class: 'row no-print' },
-          h('button', { class: 'btn', onclick: () => go('#/print/labels?order=' + id) }, '🏷 چاپ برچسب‌ها'),
+          canEdit ? h('button', { class: 'btn', title: 'برچسب‌های قطعه‌های باز این سفارش دوباره به چاپگر برچسب فرستاده می‌شود', onclick: async () => {
+            if (!await confirmDialog('چاپ دوباره برچسب‌ها؟', 'برچسب همه قطعه‌های در حال تولید این سفارش به چاپگر برچسب فرستاده می‌شود.', { ok: 'بفرست به چاپگر' })) return;
+            try { const r = await api('/api/print/order/' + id, { method: 'POST' }); toast(num(r.count) + ' برچسب در صف چاپ', 'success'); } catch (e) { toast(e.message, 'error'); }
+          } }, icon('printer', 17), 'چاپ برچسب') : null,
+          h('button', { class: 'btn ghost', onclick: () => go('#/print/labels?order=' + id) }, 'پیش‌نمایش برچسب'),
           canEdit ? h('button', { class: 'btn', onclick: () => edit(o) }, 'ویرایش') : null,
           canEdit && !o.dispatched ? h('button', { class: 'btn ghost', style: { color: 'var(--red)' }, onclick: () => cancel(o) }, 'لغو') : null)),
       h('div', { class: 'grid g4', style: { marginTop: '16px' } },
@@ -83,7 +90,7 @@ export default async function order({ params, setTitle }) {
         h('b', null, fa(Math.round(o.progress)) + '٪')),
       Object.keys(o.by_stage).length ? h('div', { class: 'stage-chips', style: { marginTop: '10px' } },
         Object.entries(o.by_stage).map(([st, n]) => h('span', { class: 'chip' }, (STAGE_ICON[st] || '') + ' ' + stageName(st) + ': ', h('b', null, fa(n))))) : null,
-      o.notes ? h('div', { class: 'muted', style: { marginTop: '10px' } }, '📝 ' + o.notes) : null));
+      o.notes ? h('div', { class: 'muted', style: { marginTop: '10px' } }, '' + o.notes) : null));
 
     for (const l of o.lines) {
       const started = l.pieces.some(p => p.status !== 'active' || p.current_stage !== 'cutting');

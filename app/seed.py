@@ -222,3 +222,34 @@ def seed_demo(db, cfg, days: int = 9, seed: int = 7) -> None:
     from . import insights
     with db.write() as conn:
         insights.run_rules(conn, cfg)
+        seed_finance(conn, seed)
+
+
+def seed_finance(conn, seed: int = 7) -> None:
+    """Made-up Sepidar export so the demo's finance page has something to show (rial)."""
+    from . import finance
+    rng = random.Random(seed)
+    names = [c[0] if isinstance(c, (tuple, list)) else str(c) for c in CUSTOMERS] + [
+        "ساختمانی آرین", "پنجره‌سازی نوین", "شیشه البرز", "آلومینیوم پارس", "دکوراسیون آفتاب", "یو‌پی‌وی‌سی تهران"]
+    items = ["سکوریت ۱۰ میل سوپرکلیر", "سکوریت ۸ میل", "دوجداره ۴-۱۲-۴", "لمینت ۵+۵", "سکوریت ۶ میل", "شیشه ساده ۴ میل"]
+    today = datetime.now(timezone.utc).date()
+    inv, it = ["number,date,code,name,net,state"], ["number,date,item,qty,net"]
+    no = 1000
+    for days_ago in range(420, -1, -1):
+        d = today - timedelta(days=days_ago)
+        if d.weekday() == 4:
+            continue
+        season = 1.0 + 0.25 * ((d.month % 12) in (3, 4, 5, 6))
+        for _ in range(rng.randint(0, 4)):
+            no += 1
+            ci = min(int(rng.expovariate(0.35)), len(names) - 1)
+            if ci in (3, 6) and days_ago < 110:  # two customers went quiet
+                ci = 0
+            net = int(rng.uniform(15, 260) * 1e6 * season) * 10
+            inv.append("%d,%s,%d,%s,%d,1" % (no, d.isoformat(), 2000 + ci, names[ci], net))
+            it.append("%d,%s,%s,%.1f,%d" % (no, d.isoformat(), rng.choice(items), net / 9e6, net))
+    parties = ["code,name,remaining"] + ["%d,%s,%d" % (2000 + i, n, int(rng.uniform(0, 900) * 1e6) * 10 if rng.random() < .6 else 0)
+                                        for i, n in enumerate(names)]
+    finance.import_text(conn, "sepidar-invoices-Demo.csv", "\n".join(inv))
+    finance.import_text(conn, "sepidar-items-Demo.csv", "\n".join(it))
+    finance.import_text(conn, "sepidar-parties-Demo.csv", "\n".join(parties))

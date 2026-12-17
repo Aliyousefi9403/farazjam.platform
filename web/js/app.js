@@ -1,21 +1,35 @@
 // App shell: login gate, navigation, hash router, live refresh.
 import { api, h, clear, state, toast, hasRole, go } from './core.js';
+import { icon } from './icons.js';
 
 const LOGO = '<svg viewBox="0 0 512 512"><path d="M150 120h212l-40 70H220v50h92l-36 64h-56v88h-70z" fill="#fff"/><path d="M300 330l62-108v170h-62z" fill="#fff" opacity=".55"/></svg>';
 
-// [hash, label, icon, min role, show in mobile tab bar]
+// [hash, label, icon, roles that see it, show in mobile tab bar, group]
+// The office (accounting) enters orders and follows them; production pages, insights,
+// sales and cameras are for the floor and the managers.
+const ALL = ['floor', 'office', 'manager', 'admin'];
+const PROD = ['floor', 'manager', 'admin'];
+const MGMT = ['manager', 'admin'];
 const NAV = [
-  ['#/', 'داشبورد', '◧', 'office', true],
-  ['#/orders', 'سفارش‌ها', '☰', 'office', true],
-  ['#/scan', 'اسکن', '⌁', 'floor', true],
-  ['#/cutting', 'برش', '✂', 'floor', false],
-  ['#/furnace', 'کوره', '🔥', 'floor', true],
-  ['#/dispatch', 'بارگیری', '⛟', 'floor', true],
-  ['#/offcuts', 'ته‌برش‌ها', '▦', 'floor', false],
-  ['#/insights', 'هوش تولید', '✦', 'office', false],
-  ['#/cameras', 'دوربین‌ها', '◉', 'manager', false],
-  ['#/settings', 'تنظیمات', '⚙', 'floor', false],
+  ['#/', 'داشبورد', 'dashboard', ['office', 'manager', 'admin'], true, ''],
+  ['#/orders', 'سفارش‌ها', 'orders', ['office', 'manager', 'admin'], true, ''],
+  ['#/orders/new', 'سفارش جدید', 'plus', ['office', 'manager', 'admin'], false, ''],
+  ['#/scan', 'اسکن', 'scan', PROD, true, 'تولید'],
+  ['#/cutting', 'برش', 'cutting', PROD, true, 'تولید'],
+  ['#/furnace', 'کوره', 'furnace', PROD, true, 'تولید'],
+  ['#/dispatch', 'بارگیری و ارسال', 'dispatch', ALL, true, 'تولید'],
+  ['#/offcuts', 'ته‌برش‌ها', 'offcuts', PROD, false, 'تولید'],
+  ['#/finance', 'فروش و مالی', 'finance', MGMT, false, 'مدیریت'],
+  ['#/insights', 'هوش تولید', 'insights', MGMT, false, 'مدیریت'],
+  ['#/cameras', 'دوربین‌ها', 'camera', MGMT, false, 'مدیریت'],
+  ['#/settings', 'تنظیمات', 'settings', ALL, false, 'مدیریت'],
 ];
+// Pages a role may open (others are sent home).
+const ROUTE_ROLES = {
+  scan: PROD, cutting: PROD, batch: PROD, furnace: PROD, load: PROD, offcuts: PROD,
+  insights: MGMT, finance: MGMT, cameras: MGMT, 'print-cutting': PROD, 'print-opty': PROD,
+};
+function canSee(roles) { return roles.includes(state.user.role); }
 
 // Route table: regex -> [module, title]
 const ROUTES = [
@@ -38,6 +52,7 @@ const ROUTES = [
   [/^\/search$/, 'search', 'جستجو'],
   [/^\/settings$/, 'settings', 'تنظیمات'],
   [/^\/insights$/, 'insights', 'هوش تولید'],
+  [/^\/finance$/, 'finance', 'فروش و مالی'],
   [/^\/cameras$/, 'cameras', 'دوربین‌ها'],
   [/^\/print\/labels$/, 'print-labels', 'چاپ برچسب'],
   [/^\/print\/cutting\/(\d+)$/, 'print-cutting', 'لیست برش'],
@@ -95,19 +110,24 @@ async function showLogin() {
 function buildShell() {
   const root = clear(document.getElementById('root'));
   const u = state.user;
-  const items = NAV.filter(n => hasRole(n[3]));
-  const navLinks = items.map(([href, label, ico]) => h('a', { href, 'data-href': href }, h('span', { class: 'ico' }, ico), label));
-  const tabItems = items.filter(n => n[4]).slice(0, 5);
+  const items = NAV.filter(n => canSee(n[3]));
+  const navLinks = [];
+  let group = null;
+  for (const [href, label, ico, , , grp] of items) {
+    if (grp && grp !== group) { navLinks.push(h('div', { class: 'nav-group' }, grp)); group = grp; }
+    navLinks.push(h('a', { href, 'data-href': href }, h('span', { class: 'ico' }, icon(ico, 19)), label));
+  }
+  const tabItems = items.filter(n => n[4]).slice(0, 4);
   const tabs = tabItems.map(([href, label, ico]) =>
-    h('a', { href, 'data-href': href, class: href === '#/scan' ? 'scan-tab' : '' }, h('span', { class: 'ico' }, ico), label));
-  const more = h('a', { href: '#/settings', 'data-href': '#/settings' }, h('span', { class: 'ico' }, '⋯'), 'بیشتر');
+    h('a', { href, 'data-href': href, class: href === '#/scan' ? 'scan-tab' : '' }, h('span', { class: 'ico' }, icon(ico, 22)), label));
+  const more = h('a', { href: '#/settings', 'data-href': '#/settings' }, h('span', { class: 'ico' }, icon('more', 22)), 'بیشتر');
 
   const searchInput = h('input', { type: 'search', placeholder: 'جستجوی سفارش، مشتری، کد قطعه…',
     onkeydown: e => { if (e.key === 'Enter' && searchInput.value.trim()) { go('#/search?q=' + encodeURIComponent(searchInput.value.trim())); searchInput.value = ''; } } });
   const title = h('div', { class: 'title' });
   const liveDot = h('span', { class: 'dot' });
   const liveText = h('span', null, 'زنده');
-  const searchBtn = h('button', { class: 'icon-btn', title: 'جستجو', onclick: () => go('#/search') }, '🔍');
+  const searchBtn = h('button', { class: 'icon-btn', title: 'جستجو', onclick: () => go('#/search') }, icon('search', 18));
 
   shell = {
     title, liveDot, liveText, links: [...navLinks, ...tabs, more],
@@ -121,11 +141,11 @@ function buildShell() {
       h('div', { class: 'side-foot' },
         h('div', { class: 'who' }, h('div', { class: 'avatar' }, (u.full_name || '?').trim()[0]),
           h('div', null, h('div', null, u.full_name), h('small', { class: 'muted' }, u.role_name))),
-        h('button', { class: 'btn ghost sm block', style: { color: '#9fb0c5', marginTop: '6px' }, onclick: logout }, 'خروج'))),
+        h('button', { class: 'btn ghost sm block side-out', onclick: logout }, icon('logout', 16), 'خروج'))),
     h('div', { class: 'main' },
       state.demo ? h('div', { class: 'demo-ribbon' }, 'نسخه نمایشی — داده‌ها آزمایشی هستند') : null,
       h('header', { class: 'topbar' }, title,
-        h('div', { class: 'topsearch' }, h('span', { class: 'ico' }, '⌕'), searchInput),
+        h('div', { class: 'topsearch' }, h('span', { class: 'ico' }, icon('search', 17)), searchInput),
         window.innerWidth <= 900 ? searchBtn : null,
         h('span', { class: 'live' }, liveDot, liveText)),
       shell.content),
@@ -158,10 +178,15 @@ async function route() {
     const m = path.match(re);
     if (m) { found = { mod, title, params: m.slice(1).map(decodeURIComponent) }; break; }
   }
-  if (!found) { location.hash = homeFor(state.user); return; }
+  if (!found || (ROUTE_ROLES[found.mod] && !canSee(ROUTE_ROLES[found.mod]))) { location.hash = homeFor(state.user); return; }
+  let best = null;
   for (const a of shell.links) {
     const href = a.getAttribute('data-href');
-    const on = href === '#/' ? path === '/' : ('#' + path).startsWith(href);
+    if ((href === '#/' ? path === '/' : ('#' + path).startsWith(href)) && (!best || href.length > best.length)) best = href;
+  }
+  for (const a of shell.links) {
+    const href = a.getAttribute('data-href');
+    const on = href === best;
     a.classList.toggle('on', on);
   }
   if (current && current.view.destroy) { try { current.view.destroy(); } catch (e) { /* ignore */ } }

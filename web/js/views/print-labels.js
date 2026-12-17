@@ -48,7 +48,7 @@ export default async function printLabels({ query }) {
       h('span', { class: 'muted small' }, 'اندازه برچسب: ' + fa(w) + '×' + fa(hgt) + ' میلی‌متر — در پنجره چاپ، چاپگر برچسب را انتخاب کنید و حاشیه را «هیچ» بگذارید.'),
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn ghost', onclick: () => history.back() }, 'بازگشت'),
-      h('button', { class: 'btn primary', onclick: doPrint, disabled: !r.items.length }, '🖨 چاپ')),
+      h('button', { class: 'btn primary', onclick: doPrint, disabled: !r.items.length }, 'چاپ')),
     r.items.length ? h('div', { class: 'labels-preview' }, labels) : h('div', { class: 'empty' }, 'برچسبی برای چاپ نیست'));
   if (!r.items.length) toast('قطعه فعالی برای برچسب نیست');
   return { el };

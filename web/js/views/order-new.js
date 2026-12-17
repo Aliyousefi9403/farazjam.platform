@@ -1,4 +1,5 @@
 import { api, h, clear, num, fa, jdate, parseJalali, todayIso, addDays, toLatin, toast, go, state } from '../core.js';
+import { icon } from '../icons.js';
 
 const THICK = [3, 4, 5, 6, 8, 10, 12, 15, 19];
 const SPACERS = [6, 8, 10, 12, 14, 16, 18, 20];
@@ -28,7 +29,8 @@ function lineEditor(init, onChange, onRemove) {
     clear(el);
     const kindSeg = h('div', { class: 'seg' },
       h('button', { type: 'button', class: d.kind === 'single' ? 'on' : '', onclick: () => { d.kind = 'single'; build(); onChange(); } }, 'تک‌جداره'),
-      h('button', { type: 'button', class: d.kind === 'double' ? 'on' : '', onclick: () => { d.kind = 'double'; build(); onChange(); } }, 'دوجداره'));
+      h('button', { type: 'button', class: d.kind === 'double' ? 'on' : '', onclick: () => { d.kind = 'double'; build(); onChange(); } }, 'دوجداره'),
+      h('button', { type: 'button', class: d.kind === 'laminated' ? 'on' : '', onclick: () => { d.kind = 'laminated'; build(); onChange(); } }, 'لمینت'));
     const inp = (key, attrs = {}) => h('input', Object.assign({ type: 'text', inputmode: 'decimal', value: d[key] ?? '', autocomplete: 'off',
       oninput: e => { d[key] = e.target.value; onChange(); } }, attrs));
     const sel = (key, opts, attrs = {}) => select(opts, d[key], Object.assign({ onchange: e => { d[key] = isNaN(+e.target.value) ? e.target.value : +e.target.value; onChange(); } }, attrs));
@@ -53,9 +55,9 @@ function lineEditor(init, onChange, onRemove) {
           h('div', { class: 'field' }, h('span', null, ' '), chk('a_tempered', 'سکوریت')),
           h('div', { class: 'field' }, h('span', null, ' '), chk('edging', 'ابزار / سنگ‌زنی')))
         : h('div', { class: 'grid', style: { marginTop: '10px', gap: '10px' } },
-          pane('a', 'شیشه رو (A)'), pane('b', 'شیشه پشت (B)'),
+          pane('a', d.kind === 'laminated' ? 'لایه اول (A)' : 'شیشه رو (A)'), pane('b', d.kind === 'laminated' ? 'لایه دوم (B)' : 'شیشه پشت (B)'),
           h('div', { class: 'grid g3' },
-            h('label', { class: 'field' }, h('span', null, 'اسپیسر (میل)'), sel('spacer_mm', SPACERS)),
+            d.kind === 'double' ? h('label', { class: 'field' }, h('span', null, 'اسپیسر (میل)'), sel('spacer_mm', SPACERS)) : null,
             h('div', { class: 'field' }, h('span', null, ' '), chk('edging', 'ابزار / سنگ‌زنی')))),
       h('label', { class: 'field', style: { marginTop: '10px' } }, h('span', null, 'توضیحات ردیف'),
         h('input', { type: 'text', value: d.notes || '', placeholder: 'اختیاری', oninput: e => { d.notes = e.target.value; } })));
@@ -67,7 +69,8 @@ function lineEditor(init, onChange, onRemove) {
     payload() {
       const out = { kind: d.kind, qty: toLatin(d.qty), width_mm: cmToMm(d.w), height_mm: cmToMm(d.hgt), a_thickness: d.a_thickness,
         a_type: d.a_type, a_tempered: d.a_tempered, edging: d.edging, holes: toLatin(d.holes) || 0, notes: d.notes };
-      if (d.kind === 'double') Object.assign(out, { b_thickness: d.b_thickness, b_type: d.b_type, b_tempered: d.b_tempered, spacer_mm: d.spacer_mm });
+      if (d.kind !== 'single') Object.assign(out, { b_thickness: d.b_thickness, b_type: d.b_type, b_tempered: d.b_tempered });
+      if (d.kind === 'double') out.spacer_mm = d.spacer_mm;
       return out;
     },
   };
@@ -81,7 +84,7 @@ export default async function orderNew() {
   const phone = h('input', { type: 'tel', inputmode: 'tel', dir: 'ltr', placeholder: '0912…' });
   const due = h('input', { type: 'text', inputmode: 'numeric', dir: 'ltr', placeholder: '1405/09/30', oninput: showDue });
   const dueInfo = h('span', { class: 'muted small' });
-  const prio = h('input', { type: 'checkbox' });
+  const prio = h('input', { type: 'checkbox', onchange: () => update() });
   const notes = h('textarea', { rows: 2, placeholder: 'توضیحات سفارش (اختیاری)' });
   const lines = [];
   const linesBox = h('div', { class: 'lines-editor' });
@@ -100,12 +103,40 @@ export default async function orderNew() {
     let units = 0, pieces = 0, m2 = 0;
     for (const l of lines) {
       const p = l.payload(); const q = parseInt(p.qty) || 0;
-      units += q; pieces += q * (p.kind === 'double' ? 2 : 1);
-      if (p.width_mm && p.height_mm) m2 += q * (p.kind === 'double' ? 2 : 1) * p.width_mm * p.height_mm / 1e6;
+      const panes = p.kind === 'single' ? 1 : 2;
+      units += q; pieces += q * panes;
+      if (p.width_mm && p.height_mm) m2 += q * panes * p.width_mm * p.height_mm / 1e6;
     }
     clear(summary).append(h('span', null, num(lines.length) + ' ردیف'), h('span', { class: 'muted' }, '·'),
       h('span', null, num(units) + ' عدد'), h('span', { class: 'muted' }, '·'), h('span', null, num(pieces) + ' قطعه شیشه'),
       h('span', { class: 'muted' }, '·'), h('span', null, num(m2, 2) + ' متر مربع'));
+    clearTimeout(etaTimer); etaTimer = setTimeout(estimate, 500);
+  }
+
+  // Live delivery estimate from real station speeds and what is already waiting in the line.
+  const etaBox = h('div', { class: 'eta hidden' });
+  let etaTimer = null, etaSeq = 0;
+  async function estimate() {
+    const payload = lines.map(l => l.payload()).filter(p => p.width_mm && p.height_mm);
+    if (!payload.length) { etaBox.classList.add('hidden'); return; }
+    const seq = ++etaSeq;
+    let r;
+    try { r = await api('/api/orders/estimate', { method: 'POST', body: { lines: payload, priority: prio.checked } }); } catch (e) { return; }
+    if (seq !== etaSeq || !r.ok) return;
+    const dueIso = due.value ? parseJalali(due.value) : null;
+    const late = dueIso && r.ready_date > dueIso;
+    clear(etaBox).append(
+      h('div', { class: 'row' }, icon('clock', 18),
+        h('span', { class: 'muted small' }, 'آماده شدن تخمینی:'),
+        h('span', { class: 'big', style: late ? { color: 'var(--red)' } : null }, jdate(r.ready_date)),
+        h('span', { class: 'badge' }, '≈ ' + num(r.working_days, 1) + ' روز کاری'),
+        late ? h('span', { class: 'badge red' }, 'دیرتر از تاریخ تحویل') : null,
+        dueIso && !late ? h('span', { class: 'badge green' }, 'به موعد می‌رسد') : null,
+        !dueIso ? h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { due.value = toLatin(jdate(r.ready_date)); showDue(); } }, 'همین را تاریخ تحویل بگذار') : null),
+      h('div', { class: 'steps' }, r.stages.map(s => h('span', { class: s.stage === r.bottleneck ? 'bn' : '', title: 'صف فعلی: ' + num(s.backlog_m2, 0) + ' م² · سرعت: ' + num(s.m2_per_day, 0) + ' م² در روز' },
+        s.name + ' · ' + num(s.end_day, 1) + ' روز'))),
+      h('div', { class: 'muted small', style: { marginTop: '6px' } }, r.basis));
+    etaBox.classList.remove('hidden');
   }
   function addLine(init) {
     const prev = lines.length ? lines[lines.length - 1].d : null;
@@ -178,11 +209,12 @@ export default async function orderNew() {
       h('label', { class: 'field', style: { marginTop: '12px' } }, h('span', null, 'توضیحات'), notes)),
     h('div', { class: 'card' },
       h('div', { class: 'card-h' }, h('h3', null, 'ردیف‌های شیشه'),
-        h('button', { type: 'button', class: 'btn sm', onclick: () => pasteCard.classList.toggle('hidden') }, '⧉ چسباندن از اکسل')),
+        h('button', { type: 'button', class: 'btn sm', onclick: () => pasteCard.classList.toggle('hidden') }, icon('orders', 16), 'چسباندن از اکسل')),
       pasteCard, linesBox,
       h('button', { type: 'button', class: 'btn block', style: { marginTop: '12px', borderStyle: 'dashed' }, onclick: () => {
         const l = addLine(); const first = l.el.querySelector('input'); if (first) first.focus();
-      } }, '+ افزودن ردیف')),
+      } }, icon('plus', 16), 'افزودن ردیف')),
+    etaBox,
     h('div', { class: 'card row between' }, summary, submitBtn));
   return { el };
 }

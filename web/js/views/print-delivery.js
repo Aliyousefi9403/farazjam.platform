@@ -5,7 +5,7 @@ export default async function printDelivery({ params }) {
   const el = h('div', null,
     h('div', { class: 'print-toolbar' }, h('b', null, 'برگه بارگیری ' + fa(d.delivery_no)), h('div', { class: 'spacer' }),
       h('button', { class: 'btn ghost', onclick: () => history.back() }, 'بازگشت'),
-      h('button', { class: 'btn primary', onclick: () => window.print() }, '🖨 چاپ')),
+      h('button', { class: 'btn primary', onclick: () => window.print() }, 'چاپ')),
     h('div', { class: 'sheet-print' },
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' } },
         h('h1', null, 'برگه بارگیری شماره ' + fa(d.delivery_no)), h('span', null, state.meta.config.company_name + ' · ' + jdate(todayIso()))),

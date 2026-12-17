@@ -1773,7 +1773,7 @@ def dashboard(conn, cfg) -> dict:
             "dispatched": {"count": dispatched_today["n"], "m2": round(dispatched_today["area"] / 1e6, 1)},
         },
         "wip": [{"stage": code, "name": STAGE_NAMES[code], **wip_map.get(code, {"count": 0, "m2": 0})}
-                for code in STAGE_CODES],
+                for code in enabled_stages(conn)],
         "ready": {"count": ready["n"], "m2": round(ready["area"] / 1e6, 1)},
         "orders": {"open": len(open_orders), "late": len(late), "due_soon": len(due_soon),
                    "ready": sum(1 for o in open_orders if o["state"] == "ready")},

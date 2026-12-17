@@ -8,7 +8,7 @@ export default async function printCutting({ params }) {
   const el = h('div', null,
     h('div', { class: 'print-toolbar' }, h('b', null, 'لیست برش ' + fa(b.batch_no)), h('div', { class: 'spacer' }),
       h('button', { class: 'btn ghost', onclick: () => history.back() }, 'بازگشت'),
-      h('button', { class: 'btn primary', onclick: () => window.print() }, '🖨 چاپ')),
+      h('button', { class: 'btn primary', onclick: () => window.print() }, 'چاپ')),
     h('div', { class: 'sheet-print' },
       h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' } },
         h('h1', null, 'لیست برش شماره ' + fa(b.batch_no)), h('span', null, state.meta.config.company_name + ' · ' + jdate(todayIso()))),

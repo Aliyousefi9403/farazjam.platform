@@ -12,7 +12,7 @@ export default async function furnace() {
       h('button', { class: 'btn primary lg', onclick: async () => {
         try { const l = await api('/api/furnace/loads', { method: 'POST', body: {} }); go('#/furnace/' + l.id); } catch (e) { toast(e.message, 'error'); }
       } }, '+ شروع بار جدید')));
-    if (!r.items.length) { el.appendChild(h('div', { class: 'card' }, empty('هنوز باری ثبت نشده', '🔥'))); return; }
+    if (!r.items.length) { el.appendChild(h('div', { class: 'card' }, empty('هنوز باری ثبت نشده', ''))); return; }
     el.appendChild(h('div', { class: 'card' }, h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
       h('thead', null, h('tr', null, ['بار', 'وضعیت', 'قطعه', 'خارج‌شده', 'شکسته', 'متراژ', 'شروع', ''].map(t => h('th', null, t)))),
       h('tbody', null, r.items.map(l => h('tr', { class: 'click', onclick: () => go('#/furnace/' + l.id) },

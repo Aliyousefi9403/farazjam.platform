@@ -27,8 +27,8 @@ export default async function cameras() {
     const o = (data.observations || {})[String(ch)];
     if (!o) return [];
     const out = [];
-    if (o.people != null) out.push(h('span', { class: 'badge ' + (o.people ? 'blue' : 'gray') }, '👤 ' + fa(o.people)));
-    if (o.vehicles) out.push(h('span', { class: 'badge amber' }, '⛟ ' + fa(o.vehicles)));
+    if (o.people != null) out.push(h('span', { class: 'badge ' + (o.people ? 'blue' : 'gray') }, '' + fa(o.people)));
+    if (o.vehicles) out.push(h('span', { class: 'badge amber' }, '' + fa(o.vehicles)));
     if (o.busy != null) out.push(h('span', { class: 'badge ' + (o.busy >= 50 ? 'green' : 'gray') }, fa(o.busy) + '٪ فعال'));
     return out;
   }
@@ -42,7 +42,7 @@ export default async function cameras() {
         h('div', { class: 'sub' }, s.host ? fa(data.channels.length) + ' دوربین · فقط مشاهده · فقط شبکه داخلی' : 'دستگاه ضبط هنوز تنظیم نشده')),
       anyObs ? h('div', { class: 'seg' }, [['all', 'همه'], ['people', 'با حضور افراد']].map(([k, l]) =>
         h('button', { class: k === filter ? 'on' : '', onclick: () => { filter = k; try { localStorage.setItem('fj_cam_filter', k); } catch (e) { /* ignore */ } render(); } }, l))) : null,
-      hasRole('admin') ? h('button', { class: 'btn ghost sm', onclick: () => go('#/settings') }, '⚙ تنظیم دستگاه ضبط') : null));
+      hasRole('admin') ? h('button', { class: 'btn ghost sm', onclick: () => go('#/settings') }, 'تنظیم دستگاه ضبط') : null));
 
     if (!s.host) {
       el.appendChild(empty(hasRole('admin') ? 'در «تنظیمات» آدرس دستگاه ضبط (NVR) و یک کاربر «فقط مشاهده» را وارد کنید.' : 'مدیر سیستم هنوز دستگاه ضبط را تنظیم نکرده است.', '◉'));

@@ -46,7 +46,7 @@ export default async function offcuts() {
       h('div', { class: 'seg' }, [['available', 'موجود'], ['used', 'مصرف‌شده'], ['scrapped', 'دورریز']].map(([k, l]) =>
         h('button', { class: k === status ? 'on' : '', onclick: () => { status = k; load(); } }, l))),
       h('button', { class: 'btn primary', onclick: add }, '+ ثبت ته‌برش')));
-    if (!items.length) { el.appendChild(h('div', { class: 'card' }, empty('ته‌برشی ثبت نشده', '▦'))); return; }
+    if (!items.length) { el.appendChild(h('div', { class: 'card' }, empty('ته‌برشی ثبت نشده', ''))); return; }
     el.appendChild(h('div', { class: 'card' },
       h('div', { class: 'card-h' }, h('h3', null, num(items.length) + ' ته‌برش · ' + num(totalM2, 1) + ' م²')),
       h('div', { class: 'tbl-wrap' }, h('table', { class: 'tbl' },
@@ -56,7 +56,7 @@ export default async function offcuts() {
           h('td', null, h('b', { class: 'ltr' }, size(o.width_mm, o.height_mm))), h('td', null, num(o.m2, 2)),
           h('td', null, o.rack ? h('span', { class: 'badge brand' }, o.rack) : '—'), h('td', { class: 'muted small' }, ago(o.created_at)),
           h('td', null, h('div', { class: 'row', style: { gap: '4px', flexWrap: 'nowrap' } },
-            h('button', { class: 'btn ghost sm', onclick: () => go('#/print/labels?offcuts=' + o.id) }, '🏷'),
+            h('button', { class: 'btn ghost sm', onclick: () => go('#/print/labels?offcuts=' + o.id) }, ''),
             o.status === 'available' ? h('button', { class: 'btn sm', onclick: () => setStatus(o, 'used') }, 'مصرف شد') : null,
             o.status === 'available' ? h('button', { class: 'btn ghost sm', onclick: () => setStatus(o, 'scrapped') }, 'دورریز') : h('button', { class: 'btn ghost sm', onclick: () => setStatus(o, 'available') }, 'بازگشت'))))))))));
   }

@@ -86,7 +86,7 @@ export default async function loadView({ params, setTitle }) {
             h('span', { class: 'load-state ' + phase }, { loading: '① بارگذاری', firing: '② تخلیه', closed: 'بسته' }[phase])),
           h('div', { class: 'muted small' }, 'شروع ' + when(d.started_at) + (d.fired_at ? ' · ورود به کوره ' + when(d.fired_at) : '') + (d.closed_at ? ' · بسته ' + when(d.closed_at) : ''))),
           h('div', { class: 'row' },
-            phase === 'loading' ? h('button', { class: 'btn primary lg', onclick: fire, disabled: !d.pieces.length }, '🔥 ورود به کوره') : null,
+            phase === 'loading' ? h('button', { class: 'btn primary lg', onclick: fire, disabled: !d.pieces.length }, 'ورود به کوره') : null,
             phase === 'firing' ? h('button', { class: 'btn primary lg', onclick: close }, '✓ پایان و بستن بار') : null)),
         h('div', { class: 'counter', style: { marginTop: '14px' } },
           h('div', null, h('b', null, num(d.pieces.length)), h('span', { class: 'muted small' }, 'وارد شده')),
@@ -104,7 +104,7 @@ export default async function loadView({ params, setTitle }) {
             h('td', null, p.customer_name),
             h('td', null, { in: h('span', { class: 'badge ' + (phase === 'firing' ? 'amber' : 'blue') }, phase === 'firing' ? 'در کوره' : 'آماده ورود'),
               out: h('span', { class: 'badge green' }, 'خارج شد ✓'), broken: h('span', { class: 'badge red' }, 'شکسته') }[p.load_state]),
-            h('td', null, phase === 'loading' ? h('button', { class: 'btn ghost sm', onclick: () => remove(p) }, 'برداشتن') : null)))))) : empty('هنوز قطعه‌ای اسکن نشده', '🔥')),
+            h('td', null, phase === 'loading' ? h('button', { class: 'btn ghost sm', onclick: () => remove(p) }, 'برداشتن') : null)))))) : empty('هنوز قطعه‌ای اسکن نشده', '')),
       phase === 'loading' && d.waiting.length ? h('div', { class: 'card' },
         h('h3', { style: { marginBottom: '10px' } }, 'منتظر کوره (' + num(d.waiting.length) + ')'),
         h('div', { class: 'pieces-grid' }, d.waiting.slice(0, 60).map(pieceTile))) : null);

@@ -68,12 +68,12 @@ export default async function printOpty({ params }) {
       h('span', { class: 'badge', title: 'برای type-batch.bat روی لپ‌تاپ دفتر' }, 'شماره برای تایپ خودکار: ' + id),
       h('div', { class: 'spacer' }),
       h('button', { class: 'btn ghost', onclick: () => history.back() }, 'بازگشت'),
-      h('button', { class: 'btn', onclick: screenMode }, '📱 یکی‌یکی روی صفحه'),
-      h('button', { class: 'btn', onclick: sheetMode }, '▦ همه روی کاغذ'),
+      h('button', { class: 'btn', onclick: screenMode }, 'یکی‌یکی روی صفحه'),
+      h('button', { class: 'btn', onclick: sheetMode }, 'همه روی کاغذ'),
       h('a', { class: 'btn', href: '/api/cutting/batches/' + id + '/optyway/file', download: r.file_name }, '⬇ فایل'),
-      s.file_dir ? h('button', { class: 'btn', onclick: send }, '📂 نوشتن در پوشه مشترک') : null,
-      hasRole('admin') ? h('button', { class: 'btn ghost', onclick: () => go('#/settings') }, '⚙ تنظیم') : null,
-      h('button', { class: 'btn primary', onclick: () => { sheetMode(); setTimeout(() => window.print(), 50); } }, '🖨 چاپ'));
+      s.file_dir ? h('button', { class: 'btn', onclick: send }, 'نوشتن در پوشه مشترک') : null,
+      hasRole('admin') ? h('button', { class: 'btn ghost', onclick: () => go('#/settings') }, 'تنظیم') : null,
+      h('button', { class: 'btn primary', onclick: () => { sheetMode(); setTimeout(() => window.print(), 50); } }, 'چاپ'));
   }
 
   if (!r.codes.length) { el.append(h('div', { class: 'card' }, 'این برنامه قطعه‌ای ندارد.')); return { el }; }

@@ -1,5 +1,6 @@
 import { api, h, clear, num, fa, go, stages, stageName, STAGE_ICON, beep, toast, size, glassSpec, dueLabel, promptDialog,
   confirmDialog, toLatin, time } from '../core.js';
+import { icon, STAGE_ICON_NAME } from '../icons.js';
 import { cameraSupported, startCamera } from '../scanner.js';
 import { routeChips } from './order.js';
 
@@ -14,7 +15,7 @@ function stationPicker() {
     h('div', { class: 'stations' }, stages().map(s => h('button', { class: 'station-btn', onclick: () => {
       try { localStorage.setItem('fj_station', s.code); } catch (e) { /* ignore */ }
       go('#/scan/' + s.code);
-    } }, h('div', { class: 'ico' }, STAGE_ICON[s.code]), h('b', null, s.name), h('small', null, 'اسکن و ثبت انجام کار')))),
+    } }, h('div', { class: 'ico' }, icon(STAGE_ICON_NAME[s.code] || 'scan', 28)), h('b', null, s.name), h('small', null, 'اسکن و ثبت انجام کار')))),
     h('div', { class: 'card', style: { marginTop: '16px' } },
       h('h3', null, 'راهنما'),
       h('ul', { class: 'muted', style: { margin: '8px 0 0', paddingRight: '18px' } },
@@ -86,7 +87,7 @@ export default async function scan({ params }) {
     const p = lastPiece;
     actions.append(
       h('button', { class: 'btn', onclick: () => go('#/p/' + encodeURIComponent(p.code)) }, 'جزئیات ' + p.code),
-      ['active', 'ready'].includes(p.status) ? h('button', { class: 'btn', style: { color: 'var(--red)' }, onclick: () => reportBroken(p) }, '⚠ ثبت شکستگی') : null,
+      ['active', 'ready'].includes(p.status) ? h('button', { class: 'btn', style: { color: 'var(--red)' }, onclick: () => reportBroken(p) }, 'ثبت شکستگی') : null,
       p.status === 'active' || p.status === 'ready' ? h('button', { class: 'btn ghost', onclick: () => undo(p) }, '↶ بازگردانی') : null);
   }
 
@@ -99,7 +100,7 @@ export default async function scan({ params }) {
       const res = await api('/api/pieces/' + p.id + '/broken', { method: 'POST', body: { stage, reason: r.reason } });
       beep('warn');
       lastPiece = res.piece;
-      showResult('error', '⚠', p.code, 'شکستگی ثبت شد', res.remake ? 'قطعه جایگزین ' + res.remake.code + ' به صف برش اضافه شد' : '', res.piece);
+      showResult('error', '', p.code, 'شکستگی ثبت شد', res.remake ? 'قطعه جایگزین ' + res.remake.code + ' به صف برش اضافه شد' : '', res.piece);
       addRecent(p.code, 'شکستگی', 'error');
       renderActions(); loadStats();
     } catch (e) { toast(e.message, 'error'); }
@@ -197,7 +198,7 @@ export default async function scan({ params }) {
   }
 
   async function toggleCamera(btn) {
-    if (cam) { cam.stop(); cam = null; clear(camBox); btn.textContent = '📷 دوربین'; return; }
+    if (cam) { cam.stop(); cam = null; clear(camBox); btn.textContent = 'دوربین'; return; }
     try {
       cam = await startCamera(text => submit(text));
       camBox.appendChild(cam.el);
@@ -213,10 +214,10 @@ export default async function scan({ params }) {
   window.addEventListener('fj:online', onOnline);
   const flushTimer = setInterval(flushOutbox, 15000);
 
-  const camBtn = cameraSupported() ? h('button', { class: 'btn', onclick: e => toggleCamera(e.currentTarget) }, '📷 دوربین') : null;
+  const camBtn = cameraSupported() ? h('button', { class: 'btn', onclick: e => toggleCamera(e.currentTarget) }, 'دوربین') : null;
   const el = h('div', { class: 'stack' },
     h('div', { class: 'scan-head' },
-      h('span', { style: { fontSize: '30px' } }, STAGE_ICON[stage]),
+      h('span', { style: { display: 'inline-flex' } }, icon(STAGE_ICON_NAME[stage] || 'scan', 30)),
       h('div', { style: { flex: 1 } }, h('div', { class: 'muted small' }, 'ایستگاه'), h('div', { class: 'st-name' }, stageName(stage))),
       camBtn,
       h('button', { class: 'btn ghost kiosk-hide', onclick: () => go('#/scan?pick') }, 'تغییر ایستگاه')),

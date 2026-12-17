@@ -1,7 +1,7 @@
 import { api, h, clear, num, fa, go, dueLabel, jdate, ago, toast, hasRole, empty, localParts } from '../core.js';
 
-const KIND = { late_risk: ['⏱', 'red'], low_yield: ['✂', 'amber'], pickup: ['⛟', 'blue'], dormant_customer: ['☎', 'teal'],
-  breakage: ['⚠', 'red'] };
+const KIND = { late_risk: ['', 'red'], low_yield: ['', 'amber'], pickup: ['', 'blue'], dormant_customer: ['', 'teal'],
+  breakage: ['', 'red'] };
 
 export default async function insightsView() {
   const el = h('div', { class: 'stack' });
@@ -16,7 +16,7 @@ export default async function insightsView() {
   }
 
   function suggestionCard(s) {
-    const [ico, kind] = KIND[s.kind] || ['✦', 'brand'];
+    const [ico, kind] = KIND[s.kind] || ['', 'brand'];
     const link = s.payload && s.payload.order_id ? '#/orders/' + s.payload.order_id
       : s.payload && s.payload.customer_id ? '#/customers/' + s.payload.customer_id : s.kind === 'low_yield' ? '#/cutting' : null;
     return h('div', { class: 'feed-item', style: { alignItems: 'flex-start', padding: '12px 2px' } },
@@ -47,7 +47,7 @@ export default async function insightsView() {
         h('div', { style: { whiteSpace: 'pre-wrap', lineHeight: 2 } }, d.brief)),
       h('div', { class: 'card' },
         h('div', { class: 'card-h' }, h('h3', null, 'پیشنهادها'), h('span', { class: 'badge ' + (d.suggestions.length ? 'amber' : 'green') }, num(d.suggestions.length))),
-        d.suggestions.length ? h('div', { class: 'feed' }, d.suggestions.map(suggestionCard)) : empty('پیشنهاد جدیدی نیست', '✦'))));
+        d.suggestions.length ? h('div', { class: 'feed' }, d.suggestions.map(suggestionCard)) : empty('پیشنهاد جدیدی نیست', ''))));
 
     const risk = d.forecast.filter(o => o.at_risk);
     el.appendChild(h('div', { class: 'card' },
@@ -68,7 +68,7 @@ export default async function insightsView() {
         d.queue_yield.length ? h('div', { class: 'grid', style: { gap: '10px' } }, d.queue_yield.map(g => h('div', null,
           h('div', { class: 'row between small' }, h('b', null, fa(g.thickness) + ' میل ' + g.glass_type),
             h('span', { class: 'muted' }, num(g.count) + ' قطعه · ' + num(g.sheets) + ' شیت · ' + num(g.yield_pct, 0) + '٪')),
-          h('div', { class: 'progress' + (g.yield_pct >= 70 ? ' green' : '') }, h('div', { style: { width: g.yield_pct + '%', background: g.yield_pct < 55 ? 'var(--amber)' : '' } }))))) : empty('صف برش خالی است', '✂')),
+          h('div', { class: 'progress' + (g.yield_pct >= 70 ? ' green' : '') }, h('div', { style: { width: g.yield_pct + '%', background: g.yield_pct < 55 ? 'var(--amber)' : '' } }))))) : empty('صف برش خالی است', '')),
       h('div', { class: 'card' }, h('h3', { style: { marginBottom: '8px' } }, 'زمان واقعی هر ایستگاه'),
         h('div', { class: 'grid', style: { gap: '6px' } }, d.stage_hours.map(s => h('div', { class: 'row between' },
           h('span', null, s.name), h('span', null, h('b', null, num(s.hours, 1) + ' ساعت'), ' ',

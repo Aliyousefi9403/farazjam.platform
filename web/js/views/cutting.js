@@ -34,7 +34,7 @@ export default async function cutting() {
     }
 
     if (!r.groups.length) {
-      el.appendChild(h('div', { class: 'card' }, empty('همه قطعه‌ها برنامه برش دارند. سفارش جدید که ثبت شود اینجا ظاهر می‌شود.', '✂')));
+      el.appendChild(h('div', { class: 'card' }, empty('همه قطعه‌ها برنامه برش دارند. سفارش جدید که ثبت شود اینجا ظاهر می‌شود.', '')));
       return;
     }
     for (const g of r.groups) {

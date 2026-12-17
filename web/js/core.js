@@ -193,10 +193,10 @@ export function dueLabel(iso) {
 // ---------------------------------------------------------------- stages
 
 export const STAGE_ICON = {
-  cutting: '✂', edging: '◈', drilling: '◎', washing: '≋', tempering: '🔥', qc: '✓', assembly: '⧉',
+  cutting: '✂', edging: '◈', drilling: '◎', washing: '≋', tempering: '▲', qc: '✓', laminating: '≡', assembly: '⧉',
 };
 export function stageName(code) {
-  const s = state.meta && state.meta.stages.find(x => x.code === code);
+  const s = state.meta && ((state.meta.stages_all || state.meta.stages).find(x => x.code === code));
   return s ? s.name : code;
 }
 export function stages() { return state.meta ? state.meta.stages : []; }

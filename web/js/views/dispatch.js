@@ -58,7 +58,7 @@ export default async function dispatch() {
 
     el.appendChild(h('div', { class: 'grid g2', style: { alignItems: 'start' } },
       h('div', { class: 'card' }, h('div', { class: 'card-h' }, h('h3', null, 'آماده ارسال'), h('span', { class: 'badge green' }, num(r.items.length) + ' سفارش')),
-        r.items.length ? h('div', { class: 'olist' }, cards) : empty('فعلاً سفارش آماده‌ای نیست', '⛟')),
+        r.items.length ? h('div', { class: 'olist' }, cards) : empty('فعلاً سفارش آماده‌ای نیست', '')),
       hasRole('office') ? h('div', { class: 'card', style: { position: 'sticky', top: '80px' } },
         h('h3', { style: { marginBottom: '12px' } }, 'بارگیری جدید'),
         h('div', { class: 'form' },
