@@ -4,3 +4,9 @@ __pycache__/
 *.pyc
 config.json
 tools/fjkey.txt
+printing/cursor.txt
+printing/cursor.txt.tmp
+printing/sony-printer.txt
+printing/sony-folder.txt
+tools/sepidar-customers-*.csv
+tools/sepidar-structure.txt
