@@ -36,7 +36,7 @@ $f = Join-Path $root "sony-mode.txt"
 if (Test-Path -LiteralPath $f) { $sendMode = ([IO.File]::ReadAllText($f)).Trim().ToLower() }
 $f = Join-Path $root "sony-tspl.txt"
 if (Test-Path -LiteralPath $f) { $extra = ([IO.File]::ReadAllText($f)).Trim() }
-Write-Host ("Label: " + $lw + " x " + $lh + " mm, gap " + $gap + " mm, mode " + $mode)
+Write-Host ("Label: " + $lw + " x " + $lh + " mm, gap " + $gap + " mm, mode " + $sendMode)
 
 Add-Type -TypeDefinition @"
 using System;
