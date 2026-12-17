@@ -17,7 +17,7 @@ ROLES = ("admin", "manager", "office", "floor")
 ROLE_NAMES = {
     "admin": "مدیر سیستم",
     "manager": "مدیریت",
-    "office": "دفتر",
+    "office": "دفتر و حسابداری",
     "floor": "سالن تولید",
 }
 SESSION_COOKIE = "fj_session"

@@ -13,13 +13,13 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from app import admin, optyway, auth, cameras, domain, insights, packing  # noqa: E402
+from app import admin, optyway, auth, cameras, domain, finance, insights, packing, scanners  # noqa: E402
 from app.config import load_config  # noqa: E402
 from app.db import Database, utcnow  # noqa: E402
 from app.server import App, make_server  # noqa: E402
 
 
-def make_env():
+def make_env(all_stages=True):
     tmp = tempfile.mkdtemp(prefix="fj-test-")
     cfg = load_config(ROOT, None, {"data_dir": tmp, "backup_dir": os.path.join(tmp, "b"),
                                     "log_dir": os.path.join(tmp, "l")})
@@ -27,6 +27,8 @@ def make_env():
     db.init()
     with db.write() as conn:
         domain.seed_reference_data(conn)
+        if all_stages:  # the generic flow tests exercise every stage
+            conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('stages', ?)", (json.dumps(domain.STAGE_CODES),))
         for username, role in (("admin", "admin"), ("office", "office"), ("floor", "floor")):
             conn.execute("INSERT INTO users(username, full_name, role, pin_hash, active, created_at) "
                          "VALUES (?, ?, ?, ?, 1, ?)", (username, username, role, auth.hash_pin("1234"), utcnow()))
@@ -418,6 +420,132 @@ class CameraTests(unittest.TestCase):
             self.assertEqual(cameras.hourly(conn, 1)[0]["people_max"], 3)
 
 
+
+LAMI = {"customer": {"name": "لمینت‌کار"}, "lines": [
+    {"kind": "laminated", "qty": 1, "width_mm": 1000, "height_mm": 800, "a_thickness": 5, "a_type": "سوپرکلیر",
+     "a_tempered": True, "b_thickness": 5, "b_type": "سوپرکلیر", "b_tempered": True},
+    {"kind": "single", "qty": 3, "width_mm": 1200, "height_mm": 600, "a_thickness": 10, "a_type": "سوپرکلیر",
+     "a_tempered": True, "edging": True, "holes": 2}]}
+
+
+class FactoryStationTests(unittest.TestCase):
+    """Faraz Jam's real setup: only cutting, furnace, laminate and double glazing are tracked."""
+
+    def setUp(self):
+        self.tmp, self.cfg, self.db = make_env(all_stages=False)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_routes_and_laminate_pair(self):
+        with self.db.write() as conn:
+            self.assertEqual(domain.enabled_stages(conn), ["cutting", "tempering", "laminating", "assembly"])
+            oid = domain.create_order(conn, 1, LAMI, self.cfg)
+            rows = {r["code"]: r["route"] for r in conn.execute("SELECT code, route FROM pieces WHERE order_id = ?", (oid,))}
+            self.assertEqual(rows["1001-01A"], "cutting,tempering,laminating")
+            self.assertEqual(rows["1001-02"], "cutting,tempering")
+            a = domain.scan(conn, 1, "1001-01A", "tempering")
+            self.assertEqual(a["next_stage"], "laminating")
+            with self.assertRaises(domain.DomainError):
+                domain.scan(conn, 1, "1001-01A", "laminating")   # pane B is not there yet
+            domain.scan(conn, 1, "1001-01B", "tempering")
+            r = domain.scan(conn, 1, "1001-01A", "laminating")
+            self.assertEqual(r["result"], "ready")
+            self.assertEqual(conn.execute("SELECT status FROM pieces WHERE code = '1001-01B'").fetchone()[0], "ready")
+
+    def test_switching_stages_reroutes_active_pieces(self):
+        with self.db.write() as conn:
+            domain.set_enabled_stages(conn, 1, domain.STAGE_CODES)
+            oid = domain.create_order(conn, 1, ORDER, self.cfg)
+            domain.scan(conn, 1, "1001-01", "cutting")   # now waiting at edging
+            res = domain.set_enabled_stages(conn, 1, ["tempering", "assembly"])
+            self.assertEqual(res["stages"], ["cutting", "tempering", "assembly"])
+            p = conn.execute("SELECT route, current_stage FROM pieces WHERE code = '1001-01'").fetchone()
+            self.assertEqual((p["route"], p["current_stage"]), ("cutting,tempering", "tempering"))
+
+    def test_label_queue_order_and_batch_modes(self):
+        with self.db.write() as conn:
+            oid = domain.create_order(conn, 1, LAMI, self.cfg)
+            jobs = conn.execute("SELECT * FROM print_jobs").fetchall()
+            self.assertEqual(len(jobs), 1)
+            self.assertEqual(jobs[0]["count"], 5)
+            items = domain.print_job_items(conn, self.cfg, jobs[0])
+            self.assertEqual([i["code"] for i in items], ["1001-01A", "1001-01B", "1001-02", "1001-03", "1001-04"])
+            domain.save_label_settings(conn, 1, {"trigger": "batch"})
+            domain.create_order(conn, 1, LAMI, self.cfg)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM print_jobs").fetchone()[0], 1)   # nothing at entry
+            ids = [r[0] for r in conn.execute("SELECT id FROM pieces WHERE thickness = 10")]
+            bid = domain.create_batch(conn, 1, ids, self.cfg)
+            res = domain.queue_batch_labels(conn, self.cfg, 1, bid)
+            job = conn.execute("SELECT * FROM print_jobs WHERE id = ?", (res["job_id"],)).fetchone()
+            items = domain.print_job_items(conn, self.cfg, job)
+            self.assertEqual(items[0]["kind"], "sheet")
+            self.assertEqual(items[0]["count"], len(items) - 1)   # 6 pieces fit on one sheet
+            self.assertTrue(all(i["sheet_no"] == 1 for i in items[1:]))
+            res = domain.queue_batch_labels(conn, self.cfg, 1, bid, sheet_no=1)
+            self.assertEqual(res["count"], 7)
+            with self.assertRaises(domain.DomainError):
+                domain.queue_batch_labels(conn, self.cfg, 1, bid, sheet_no=3)
+
+    def test_wifi_scanner(self):
+        with self.db.write() as conn:
+            domain.create_order(conn, 1, LAMI, self.cfg)
+            sc = scanners.create_scanner(conn, 1, {"name": "کوره ۱", "station": "tempering", "ip": "192.168.1.90"})
+        status, out = scanners.device_scan(self.db, "1001-02", key=sc["key"])
+        self.assertEqual(status, 200, out)
+        self.assertEqual(out["result"], "ready")
+        self.assertEqual(scanners.device_scan(self.db, "1001-02", key=sc["key"])[0], 200)   # second scan: harmless
+        self.assertEqual(scanners.device_scan(self.db, "nope", key=sc["key"])[0], 404)
+        self.assertEqual(scanners.device_scan(self.db, "1001-03", key="wrong")[0], 401)
+        self.assertEqual(scanners.device_scan(self.db, "1001-03", ip="192.168.1.90")[0], 200)
+        with self.db.read() as conn:
+            self.assertEqual(scanners.list_scanners(conn)[0]["scans"], 4)
+
+    def test_estimate_new_order(self):
+        with self.db.write() as conn:
+            domain.create_order(conn, 1, LAMI, self.cfg)
+        with self.db.read() as conn:
+            e = insights.estimate_new_order(conn, self.cfg, LAMI["lines"])
+        self.assertTrue(e["ok"])
+        self.assertEqual([s["stage"] for s in e["stages"]], ["cutting", "tempering", "laminating"])
+        self.assertGreater(e["stages"][0]["backlog_m2"], 0)
+        self.assertRegex(e["ready_date"], r"^\d{4}-\d\d-\d\d$")
+
+
+class FinanceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp, self.cfg, self.db = make_env()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_jalali(self):
+        self.assertEqual(finance.g2j(2026, 12, 17), (1405, 9, 26))
+        self.assertEqual(finance.g2j(2025, 3, 21), (1404, 1, 1))
+
+    def test_import_and_summary(self):
+        from datetime import date, timedelta
+        today = date.today()
+        inv = ['"number","date","code","name","net","state"']
+        for i in range(40):
+            d = today - timedelta(days=i * 9)
+            inv.append('"%d","%s","%s","%s","%d","1"' % (i + 1, d.isoformat(), "C%d" % (i % 4), "مشتری %d" % (i % 4), 10000000 * (i % 5 + 1)))
+        with self.db.write() as conn:
+            r = finance.import_text(conn, "sepidar-invoices-Sepidar01.csv", "\ufeff" + "\n".join(inv))
+            self.assertEqual(r["rows"], 40)
+            finance.import_text(conn, "sepidar-parties-Sepidar01.csv", '"code","name","remaining"\n"C1","مشتری 1","5000000"\n')
+            finance.import_text(conn, "sepidar-items-Sepidar01.csv", '"number","date","item","qty","net"\n"1","%s","شیشه ۱۰ میل","12.5","10000000"\n' % today.isoformat())
+            with self.assertRaises(finance.FinanceError):
+                finance.import_text(conn, "other.csv", "x")
+        with self.db.read() as conn:
+            s = finance.summary(conn, self.cfg)
+        self.assertFalse(s["empty"])
+        self.assertGreater(s["kpi"]["sales_365"], 0)
+        self.assertEqual(s["kpi"]["receivables"], 5000000)
+        self.assertEqual(len(s["top_customers"]), 4)
+        self.assertEqual(s["top_items"][0]["item"], "شیشه ۱۰ میل")
+
+
 class ApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -536,6 +664,27 @@ class ApiTests(unittest.TestCase):
         c.close()
         s, body, _ = self.call("GET", "/api/cameras", None, adm)
         self.assertEqual(body["observations"]["1"]["people"], 2)
+
+    def test_device_scan_and_roles(self):
+        with self.db.write() as conn:
+            sc = scanners.create_scanner(conn, 1, {"name": "کوره", "station": "tempering"})
+        office = self.login("office")
+        s, order, _ = self.call("POST", "/api/orders", ORDER, office)
+        code = order["lines"][0]["pieces"][0]["code"]
+        # A Wi-Fi scanner: plain GET, no cookie, no CSRF header.
+        s, body, _ = self.call("GET", "/api/device/scan?key=%s&code=%s" % (sc["key"], code), csrf=False)
+        self.assertEqual(s, 200, body)
+        s, body, _ = self.call("POST", "/api/device/scan", {"key": sc["key"], "code": "zzz"}, csrf=False)
+        self.assertEqual(s, 404, body)
+        # The office (accounting) can enter orders and see estimates, not insights or sales.
+        s, est, _ = self.call("POST", "/api/orders/estimate", {"lines": ORDER["lines"]}, office)
+        self.assertEqual(s, 200, est)
+        self.assertTrue(est["ok"])
+        for path in ("/api/insights", "/api/finance", "/api/cameras", "/api/scanners"):
+            self.assertEqual(self.call("GET", path, None, office)[0], 403, path)
+        s, jobs, _ = self.call("GET", "/api/print/jobs", None, office)
+        self.assertEqual(s, 200)
+        self.assertTrue(jobs["items"])
 
     def test_static(self):
         s, body, _ = self.call("GET", "/", csrf=False)

@@ -12,6 +12,7 @@ full history of each piece can be shown and undone.
 """
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -28,12 +29,65 @@ STAGES = [
     ("edging", "ابزار و سنگ‌زنی"),
     ("drilling", "سوراخ‌کاری"),
     ("washing", "شستشو"),
-    ("tempering", "کوره سکوریت"),
+    ("tempering", "کوره"),
     ("qc", "کنترل کیفیت"),
-    ("assembly", "مونتاژ دوجداره"),
+    ("laminating", "لمینت"),
+    ("assembly", "دوجداره"),
 ]
 STAGE_CODES = [code for code, _ in STAGES]
 STAGE_NAMES = dict(STAGES)
+# What Faraz Jam actually tracks. The others can be switched on in Settings.
+DEFAULT_ENABLED_STAGES = ["cutting", "tempering", "laminating", "assembly"]
+ALWAYS_ON = ("cutting",)
+PAIR_STAGES = ("assembly", "laminating")   # two panes become one unit here
+
+
+def enabled_stages(conn) -> list:
+    row = conn.execute("SELECT value FROM meta WHERE key = 'stages'").fetchone()
+    chosen = DEFAULT_ENABLED_STAGES
+    if row:
+        try:
+            chosen = [c for c in json.loads(row["value"]) if c in STAGE_NAMES]
+        except (ValueError, TypeError):
+            pass
+    on = set(chosen) | set(ALWAYS_ON)
+    return [c for c in STAGE_CODES if c in on]
+
+
+def set_enabled_stages(conn, user_id, codes) -> dict:
+    if not isinstance(codes, list):
+        raise DomainError("فهرست ایستگاه‌ها نامعتبر است")
+    on = [c for c in STAGE_CODES if c in set(codes) | set(ALWAYS_ON)]
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('stages', ?)", (json.dumps(on),))
+    moved = reroute_active(conn, user_id, on)
+    log_activity(conn, user_id, "admin", "ایستگاه‌های فعال: %s" % "، ".join(STAGE_NAMES[c] for c in on))
+    return {"stages": on, "rerouted": moved}
+
+
+def reroute_active(conn, user_id, on=None) -> int:
+    """Drop switched-off stages from the routes of pieces still in production.
+
+    A piece waiting at a removed stage moves on to the next stage that is still on
+    (or becomes ready). Finished history is untouched."""
+    on = set(on if on is not None else enabled_stages(conn))
+    rows = conn.execute("SELECT id, route, current_stage FROM pieces WHERE status = 'active'").fetchall()
+    moved = 0
+    ts = now()
+    for r in rows:
+        route = r["route"].split(",")
+        new_route = [st for st in route if st in on]
+        if new_route == route:
+            continue
+        cur = r["current_stage"]
+        if cur not in on:
+            later = route[route.index(cur):] if cur in route else []
+            nxt = next((st for st in later if st in on), None)
+        else:
+            nxt = cur
+        conn.execute("UPDATE pieces SET route = ?, current_stage = ?, status = ?, updated_at = ? WHERE id = ?",
+                     (",".join(new_route), nxt, "active" if nxt else "ready", ts, r["id"]))
+        moved += 1
+    return moved
 
 PIECE_STATUS = {
     "active": "در حال تولید",
@@ -185,25 +239,26 @@ def local_day_start_utc(cfg, days_ago: int = 0) -> str:
 # --------------------------------------------------------------------------- #
 
 
-def build_route(edging: bool, holes: int, tempered: bool, double: bool) -> list:
-    route = ["cutting"]
-    if edging:
-        route.append("edging")
-    if holes:
-        route.append("drilling")
-    route.append("washing")
-    if tempered:
-        route.append("tempering")
-    route.append("qc")
-    if double:
-        route.append("assembly")
-    return route
+def build_route(edging: bool, holes: int, tempered: bool, double: bool, laminated: bool = False,
+                enabled=None) -> list:
+    on = set(enabled if enabled is not None else STAGE_CODES)
+    want = {
+        "cutting": True,
+        "edging": bool(edging),
+        "drilling": bool(holes),
+        "washing": True,
+        "tempering": bool(tempered),
+        "qc": True,
+        "laminating": bool(double and laminated),
+        "assembly": bool(double and not laminated),
+    }
+    return [c for c in STAGE_CODES if want[c] and (c in on or c in ALWAYS_ON)]
 
 
 PIECE_SELECT = """
 SELECT p.*, o.order_no, o.due_date, o.priority, o.cancelled AS order_cancelled,
        c.id AS customer_id, c.name AS customer_name, c.phone AS customer_phone,
-       l.kind, l.spacer_mm, l.holes, l.edging, l.notes AS line_notes, l.line_no, l.qty AS line_qty
+       l.kind, l.laminated, l.spacer_mm, l.holes, l.edging, l.notes AS line_notes, l.line_no, l.qty AS line_qty
 FROM pieces p
 JOIN orders o ON o.id = p.order_id
 JOIN customers c ON c.id = o.customer_id
@@ -344,10 +399,14 @@ def _resolve_customer(conn, data) -> int:
 
 def validate_line(data: dict) -> dict:
     kind = data.get("kind") or "single"
+    laminated = 1 if kind == "laminated" or (kind == "double" and _bool(data.get("laminated"))) else 0
+    if kind == "laminated":
+        kind = "double"   # stored as two panes (A/B) that are joined at the laminating stage
     if kind not in ("single", "double"):
         raise DomainError("نوع ردیف نامعتبر است")
     line = {
         "kind": kind,
+        "laminated": laminated,
         "qty": _int(data.get("qty"), "تعداد", 1, 500),
         "width_mm": _int(data.get("width_mm"), "عرض", 30, 6000),
         "height_mm": _int(data.get("height_mm"), "ارتفاع", 30, 6000),
@@ -363,7 +422,7 @@ def validate_line(data: dict) -> dict:
         line["b_thickness"] = _int(data.get("b_thickness"), "ضخامت شیشه دوم", 2, 25)
         line["b_type"] = _clean_text(data.get("b_type"), "نوع شیشه دوم", 40, required=True)
         line["b_tempered"] = _bool(data.get("b_tempered", True))
-        line["spacer_mm"] = _int(data.get("spacer_mm"), "اسپیسر", 4, 32)
+        line["spacer_mm"] = None if laminated else _int(data.get("spacer_mm"), "اسپیسر", 4, 32)
     return line
 
 
@@ -383,14 +442,15 @@ def _validate_lines(lines) -> list:
     return out
 
 
-def _insert_line(conn, order_id: int, order_no: int, line_no: int, line: dict, user_id) -> int:
+def _insert_line(conn, order_id: int, order_no: int, line_no: int, line: dict, user_id, new_ids=None) -> int:
     cur = conn.execute(
         "INSERT INTO order_lines(order_id, line_no, kind, qty, width_mm, height_mm, a_thickness, a_type, "
-        "a_tempered, b_thickness, b_type, b_tempered, spacer_mm, edging, holes, notes) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "a_tempered, b_thickness, b_type, b_tempered, spacer_mm, edging, holes, notes, laminated) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (order_id, line_no, line["kind"], line["qty"], line["width_mm"], line["height_mm"],
          line["a_thickness"], line["a_type"], line["a_tempered"], line["b_thickness"], line["b_type"],
-         line["b_tempered"], line["spacer_mm"], line["edging"], line["holes"], line["notes"]),
+         line["b_tempered"], line["spacer_mm"], line["edging"], line["holes"], line["notes"],
+         line.get("laminated", 0)),
     )
     line_id = cur.lastrowid
     start = conn.execute("SELECT COALESCE(MAX(unit_no), 0) FROM pieces WHERE order_id = ?",
@@ -401,10 +461,12 @@ def _insert_line(conn, order_id: int, order_no: int, line_no: int, line: dict, u
         [(None, line["a_thickness"], line["a_type"], line["a_tempered"])]
     ts = now()
     grp = new_grp()
+    on = enabled_stages(conn)
+    new_ids = new_ids if new_ids is not None else []
     for q in range(line["qty"]):
         unit = start + q + 1
         for pane, thickness, gtype, tempered in panes:
-            route = build_route(line["edging"], line["holes"], tempered, double)
+            route = build_route(line["edging"], line["holes"], tempered, double, line.get("laminated"), on)
             code = "%d-%02d%s" % (order_no, unit, pane or "")
             pcur = conn.execute(
                 "INSERT INTO pieces(code, order_id, line_id, unit_no, pane, thickness, glass_type, tempered, "
@@ -415,6 +477,7 @@ def _insert_line(conn, order_id: int, order_no: int, line_no: int, line: dict, u
             )
             conn.execute("INSERT INTO piece_events(piece_id, grp, stage, action, user_id, at) "
                          "VALUES (?, ?, NULL, 'created', ?, ?)", (pcur.lastrowid, grp, user_id, ts))
+            new_ids.append(pcur.lastrowid)
     return line_id
 
 
@@ -433,9 +496,11 @@ def create_order(conn, user_id, data: dict, cfg) -> int:
         (order_no, customer_id, due, priority, notes, user_id, ts, ts),
     )
     order_id = cur.lastrowid
+    new_ids = []
     for i, line in enumerate(lines, 1):
-        _insert_line(conn, order_id, order_no, i, line, user_id)
+        _insert_line(conn, order_id, order_no, i, line, user_id, new_ids)
     cname = conn.execute("SELECT name FROM customers WHERE id = ?", (customer_id,)).fetchone()[0]
+    queue_new_piece_labels(conn, user_id, new_ids, "سفارش %d — %s" % (order_no, cname), "order", order_id)
     units = sum(l["qty"] for l in lines)
     log_activity(conn, user_id, "order", "سفارش %d برای %s ثبت شد (%d عدد)" % (order_no, cname, units),
                  "order", order_id)
@@ -481,9 +546,11 @@ def add_lines(conn, user_id, order_id: int, lines) -> None:
     lines = _validate_lines(lines)
     start = conn.execute("SELECT COALESCE(MAX(line_no), 0) FROM order_lines WHERE order_id = ?",
                          (order_id,)).fetchone()[0]
+    new_ids = []
     for i, line in enumerate(lines, 1):
-        _insert_line(conn, order_id, order["order_no"], start + i, line, user_id)
+        _insert_line(conn, order_id, order["order_no"], start + i, line, user_id, new_ids)
     conn.execute("UPDATE orders SET updated_at = ? WHERE id = ?", (now(), order_id))
+    queue_new_piece_labels(conn, user_id, new_ids, "سفارش %d — ردیف‌های جدید" % order["order_no"], "order", order_id)
     log_activity(conn, user_id, "order", "%d ردیف به سفارش %d اضافه شد" % (len(lines), order["order_no"]),
                  "order", order_id)
 
@@ -666,7 +733,8 @@ def order_detail(conn, cfg, order_id: int) -> dict:
     for l in lines:
         ld = {k: l[k] for k in l.keys()}
         ld["pieces"] = by_line.get(l["id"], [])
-        ld["route"] = build_route(l["edging"], l["holes"], l["a_tempered"], l["kind"] == "double")
+        ld["route"] = build_route(l["edging"], l["holes"], l["a_tempered"], l["kind"] == "double",
+                                  l["laminated"], enabled_stages(conn))
         line_out.append(ld)
     events = conn.execute(
         "SELECT e.at, e.action, e.stage, e.note, p.code, u.full_name AS user_name FROM piece_events e "
@@ -723,15 +791,15 @@ def complete_stage(conn, user_id, piece_row, stage: str, note: str | None = None
         return {"result": "already", "message": "مرحله «%s» برای %s قبلاً ثبت شده؛ مرحله فعلی: %s" % (
             STAGE_NAMES[stage], code, STAGE_NAMES[route[cur_idx]]), "auto": []}
 
-    # Double glazing: both panes must reach assembly together.
+    # Double glazing / laminate: both panes must reach that stage together.
     partner = None
-    if stage == "assembly" and p["pane"]:
+    if stage in PAIR_STAGES and p["pane"]:
         partner = _partner(conn, p)
         if partner is None or partner["status"] in ("broken", "cancelled"):
-            raise DomainError("شیشه جفت این دوجداره موجود نیست (شکسته یا لغو) — منتظر قطعه جایگزین بمانید")
-        if partner["status"] == "active" and partner["current_stage"] != "assembly":
-            raise DomainError("شیشه جفت (%s) هنوز به مونتاژ نرسیده — مرحله فعلی آن: %s" % (
-                partner["code"], STAGE_NAMES.get(partner["current_stage"], "-")))
+            raise DomainError("شیشه جفت این %s موجود نیست (شکسته یا لغو) — منتظر قطعه جایگزین بمانید" % STAGE_NAMES[stage])
+        if partner["status"] == "active" and partner["current_stage"] != stage:
+            raise DomainError("شیشه جفت (%s) هنوز به %s نرسیده — مرحله فعلی آن: %s" % (
+                partner["code"], STAGE_NAMES[stage], STAGE_NAMES.get(partner["current_stage"], "-")))
 
     grp = grp or new_grp()
     ts = now()
@@ -748,8 +816,8 @@ def complete_stage(conn, user_id, piece_row, stage: str, note: str | None = None
                  (next_stage, status, ts, p["id"]))
     if partner is not None and partner["status"] == "active":
         conn.execute("INSERT INTO piece_events(piece_id, grp, stage, action, user_id, at, note) "
-                     "VALUES (?, ?, 'assembly', 'done', ?, ?, ?)",
-                     (partner["id"], grp, user_id, ts, "مونتاژ همراه %s" % code))
+                     "VALUES (?, ?, ?, 'done', ?, ?, ?)",
+                     (partner["id"], grp, stage, user_id, ts, "%s همراه %s" % (STAGE_NAMES[stage], code)))
         conn.execute("UPDATE pieces SET current_stage = NULL, status = 'ready', updated_at = ? WHERE id = ?",
                      (ts, partner["id"]))
     return {
@@ -806,6 +874,7 @@ def mark_broken(conn, user_id, piece_row, stage: str | None, reason: str | None,
         conn.execute("INSERT INTO piece_events(piece_id, grp, stage, action, user_id, at, note) "
                      "VALUES (?, ?, NULL, 'created', ?, ?, ?)",
                      (new_id, grp, user_id, ts, "جایگزین قطعه شکسته %s" % p["code"]))
+        queue_new_piece_labels(conn, user_id, [new_id], "جایگزین قطعه شکسته %s" % p["code"], "remake", new_id)
     log_activity(conn, user_id, "broken", "شکستگی %s در %s (سفارش %d، %s)%s" % (
         p["code"], STAGE_NAMES.get(stage, stage), p["order_no"], reason,
         " — جایگزین در صف برش" if new_id else ""), "order", p["order_id"])
@@ -939,7 +1008,7 @@ def batch_detail(conn, cfg, batch_id: int) -> dict:
     pieces = [piece_dict(r) for r in rows]
     est = packing.estimate_sheets(
         [{"id": p["id"], "code": p["code"], "w": p["width_mm"], "h": p["height_mm"]}
-         for p in pieces if p["status"] not in ("cancelled",)],
+         for p in pieces if p["status"] not in ("cancelled", "broken")],
         cfg.sheet_width_mm, cfg.sheet_height_mm, cfg.sheet_trim_mm, cfg.kerf_mm)
     # Same sizes grouped: this is what the operator types into the cutting machine.
     sizes = {}
@@ -1424,7 +1493,7 @@ def labels(conn, cfg, piece_ids=None, batch_id=None, order_id=None, offcut_ids=N
             "glass_type": r["glass_type"], "tempered": r["tempered"], "pane": r["pane"],
             "spacer_mm": r["spacer_mm"], "holes": r["holes"], "edging": r["edging"], "unit_no": r["unit_no"],
             "total_units": total_units, "priority": r["priority"], "remake": bool(r["remake_of"]),
-            "notes": r["line_notes"],
+            "notes": r["line_notes"], "status": r["status"], "laminated": r["laminated"],
         })
     if offcut_ids:
         ids = [int(i) for i in offcut_ids][:1000]
@@ -1432,6 +1501,160 @@ def labels(conn, cfg, piece_ids=None, batch_id=None, order_id=None, offcut_ids=N
             out.append({"kind": "offcut", "id": oc["id"], "code": oc["code"], "payload": _payload(cfg, 2, oc["id"]),
                         "width_mm": oc["width_mm"], "height_mm": oc["height_mm"], "thickness": oc["thickness"],
                         "glass_type": oc["glass_type"], "rack": oc["rack"], "created_at": oc["created_at"]})
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Label print queue
+#
+# The platform decides WHAT prints and in WHICH ORDER; printing/print_office.py
+# turns each queued job into bitmaps for the label printer, in job order.
+# Trigger (Settings): "order" = labels of a new order print right away;
+# "batch" = nothing prints at order entry, labels print per cutting batch,
+# grouped sheet by sheet (a header label before each sheet), in cut order.
+# --------------------------------------------------------------------------- #
+
+LABEL_DEFAULTS = {"trigger": "order", "sheet_headers": True}
+
+
+def label_settings(conn) -> dict:
+    row = conn.execute("SELECT value FROM meta WHERE key = 'labels'").fetchone()
+    s = dict(LABEL_DEFAULTS)
+    if row:
+        try:
+            s.update({k: v for k, v in json.loads(row["value"]).items() if k in LABEL_DEFAULTS})
+        except (ValueError, AttributeError):
+            pass
+    return s
+
+
+def save_label_settings(conn, user_id, data: dict) -> dict:
+    s = label_settings(conn)
+    if data.get("trigger") in ("order", "batch"):
+        s["trigger"] = data["trigger"]
+    if "sheet_headers" in data:
+        s["sheet_headers"] = bool(data["sheet_headers"])
+    conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('labels', ?)", (json.dumps(s),))
+    log_activity(conn, user_id, "admin", "چاپ برچسب: %s" % (
+        "هنگام ثبت سفارش" if s["trigger"] == "order" else "برای هر برنامه برش، ورق به ورق"))
+    return s
+
+
+def queue_print(conn, user_id, kind: str, ref_id, title: str, entries: list) -> int | None:
+    """entries: [{"piece": id, ...extra label fields}] or [{"kind": "sheet", ...header fields}]."""
+    if not entries:
+        return None
+    cur = conn.execute(
+        "INSERT INTO print_jobs(kind, ref_id, title, items, count, status, created_by, created_at) "
+        "VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)",
+        (kind, ref_id, title[:200], json.dumps(entries, ensure_ascii=False), len(entries), user_id, now()))
+    return cur.lastrowid
+
+
+def queue_new_piece_labels(conn, user_id, piece_ids, title: str, kind: str, ref_id) -> int | None:
+    """New pieces (order entry, extra lines, remakes) print right away only in 'order' mode."""
+    if not piece_ids or label_settings(conn)["trigger"] != "order":
+        return None
+    return queue_print(conn, user_id, kind, ref_id, title, [{"piece": i} for i in piece_ids])
+
+
+def queue_order_labels(conn, user_id, order_id: int) -> int:
+    o = _order_row(conn, order_id)
+    ids = [r[0] for r in conn.execute(
+        "SELECT id FROM pieces WHERE order_id = ? AND status IN ('active', 'ready') ORDER BY unit_no, pane, id",
+        (order_id,))]
+    if not ids:
+        raise DomainError("این سفارش قطعه فعالی برای چاپ ندارد")
+    queue_print(conn, user_id, "order", order_id, "چاپ دوباره سفارش %d" % o["order_no"], [{"piece": i} for i in ids])
+    return len(ids)
+
+
+def batch_label_plan(conn, cfg, batch_id: int) -> dict:
+    """Sheet-by-sheet print plan of a cutting batch (same sheet layout as the batch screen)."""
+    b = conn.execute("SELECT * FROM cut_batches WHERE id = ?", (batch_id,)).fetchone()
+    if b is None:
+        raise NotFound("برنامه برش پیدا نشد")
+    rows = conn.execute("SELECT p.id, p.code, p.width_mm, p.height_mm FROM pieces p WHERE p.cut_batch_id = ? "
+                        "AND p.status NOT IN ('cancelled', 'broken') ORDER BY p.width_mm * p.height_mm DESC, p.id",
+                        (batch_id,)).fetchall()
+    est = packing.estimate_sheets([{"id": r["id"], "code": r["code"], "w": r["width_mm"], "h": r["height_mm"]}
+                                   for r in rows], cfg.sheet_width_mm, cfg.sheet_height_mm, cfg.sheet_trim_mm, cfg.kerf_mm)
+    sheets = []
+    for i, sh in enumerate(est["sheets"], 1):
+        # Cut order on the table: top strip first, left to right.
+        pl = sorted(sh["placements"], key=lambda q: (q["y"], q["x"]))
+        sheets.append({"sheet_no": i, "pieces": [q["id"] for q in pl], "yield_pct": sh["yield_pct"]})
+    if est["oversize"]:
+        sheets.append({"sheet_no": 0, "pieces": [q["id"] for q in est["oversize"]], "yield_pct": 0})
+    return {"batch": dict(b), "sheets": sheets, "sheet_count": est["count"]}
+
+
+def queue_batch_labels(conn, cfg, user_id, batch_id: int, sheet_no=None) -> dict:
+    plan = batch_label_plan(conn, cfg, batch_id)
+    b = plan["batch"]
+    if b["status"] == "cancelled":
+        raise DomainError("این برنامه برش لغو شده است")
+    headers = label_settings(conn)["sheet_headers"]
+    sizes = {r["id"]: (r["width_mm"], r["height_mm"]) for r in conn.execute(
+        "SELECT id, width_mm, height_mm FROM pieces WHERE cut_batch_id = ?", (batch_id,))}
+    entries = []
+    for sh in plan["sheets"]:
+        if sheet_no is not None and sh["sheet_no"] != int(sheet_no):
+            continue
+        if headers:
+            entries.append({"kind": "sheet", "id": 0, "code": "B%d-S%d" % (b["batch_no"], sh["sheet_no"]),
+                            "payload": "FJB-%d-%d" % (b["id"], sh["sheet_no"]), "batch_no": b["batch_no"],
+                            "sheet_no": sh["sheet_no"], "sheet_count": plan["sheet_count"],
+                            "count": len(sh["pieces"]), "thickness": b["thickness"], "glass_type": b["glass_type"],
+                            "sizes": [list(sizes[i]) for i in sh["pieces"][:8]]})
+        for pid in sh["pieces"]:
+            entries.append({"piece": pid, "batch_no": b["batch_no"], "sheet_no": sh["sheet_no"],
+                            "sheet_count": plan["sheet_count"]})
+    if not entries:
+        raise DomainError("برای این ورق قطعه‌ای نیست")
+    title = "برنامه برش %d%s" % (b["batch_no"], (" — ورق %s" % sheet_no) if sheet_no is not None else " — همه ورق‌ها")
+    job = queue_print(conn, user_id, "batch", batch_id, title, entries)
+    log_activity(conn, user_id, "cutting", "چاپ برچسب %s (%d برچسب)" % (title, len(entries)), "batch", batch_id)
+    return {"job_id": job, "count": len(entries)}
+
+
+def list_print_jobs(conn, limit: int = 30) -> list:
+    rows = conn.execute("SELECT j.id, j.kind, j.ref_id, j.title, j.count, j.status, j.error, j.created_at, j.done_at, "
+                        "u.full_name AS created_by_name FROM print_jobs j LEFT JOIN users u ON u.id = j.created_by "
+                        "ORDER BY j.id DESC LIMIT ?", (limit,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+def cancel_print_job(conn, user_id, job_id: int) -> None:
+    n = conn.execute("UPDATE print_jobs SET status = 'cancelled', done_at = ? WHERE id = ? AND status IN ('queued', 'failed')",
+                     (now(), job_id)).rowcount
+    if not n:
+        raise DomainError("این چاپ دیگر در صف نیست")
+
+
+def retry_print_job(conn, user_id, job_id: int) -> None:
+    n = conn.execute("UPDATE print_jobs SET status = 'queued', error = NULL WHERE id = ? AND status IN ('failed', 'cancelled', 'done')",
+                     (job_id,)).rowcount
+    if not n:
+        raise DomainError("این چاپ هنوز در صف است")
+
+
+def print_job_items(conn, cfg, job_row) -> list:
+    """Expand a job into label dicts, in print order (used by printing/print_office.py)."""
+    entries = json.loads(job_row["items"])
+    ids = [e["piece"] for e in entries if "piece" in e]
+    by_id = {it["id"]: it for it in labels(conn, cfg, piece_ids=ids)} if ids else {}
+    out = []
+    for e in entries:
+        if "piece" in e:
+            it = by_id.get(e["piece"])
+            if it is None or it["status"] not in ("active", "ready"):
+                continue  # cancelled / broken since: skip
+            it = dict(it)
+            it.update({k: v for k, v in e.items() if k != "piece"})
+            out.append(it)
+        else:
+            out.append(e)
     return out
 
 

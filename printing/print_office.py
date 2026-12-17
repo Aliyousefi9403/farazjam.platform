@@ -1,9 +1,13 @@
 """Faraz Jam automatic label printing - office side.
 
-Runs on the PC that runs the platform. Watches the platform database for new pieces
-(a new order typed in "سفارش جدید", a remake after breakage) and turns each label into a
-60 x 40 mm 1-bit bitmap (.fjb) in a shared folder. The Sony laptop (Sony.ps1) prints every
-.fjb it finds on the TE200 label printer.
+Runs on the PC that runs the platform. Takes the platform's print queue (table print_jobs)
+in order and turns each label into a 60 x 40 mm 1-bit bitmap (.fjb) in a shared folder.
+The Sony laptop (Sony.ps1) prints every .fjb it finds on the TE200 label printer, in name order.
+
+What gets queued is decided by the platform (Settings -> label printing):
+- "on order entry": a new order, extra lines and remakes print right away;
+- "per cutting batch": labels print when the batch is sent to cutting, sheet by sheet,
+  each sheet starting with a header label ("sheet 2 of 5 - 10 pieces").
 
     python printing\\print_office.py test            one test label
     python printing\\print_office.py watch           leave running (Office-watch.bat)
@@ -36,7 +40,6 @@ from app.config import load_config  # noqa: E402
 DPMM = 8                       # TE200 = 203 dpi = 8 dots per mm
 LABEL_BYTES = 60 * DPMM * 40 * DPMM // 8
 SETTINGS = os.path.join(HERE, "print-settings.json")
-CURSOR = os.path.join(HERE, "cursor.txt")
 DEFAULT_FOLDER = r"\\192.168.1.150\Salon\FJ-Print"
 
 
@@ -126,8 +129,8 @@ def send(conn, cfg, items, folder, browser, seq) -> int:
         bits = render(chunk, browser)
         for it, b in zip(chunk, bits):
             publish(folder, it["id"], b, seq)
-            say("queued", it["code"], it.get("customer_name") or "")
-        if chunk[0].get("kind") == "piece":
+            say("queued", it["code"], it.get("customer_name") or ("ورق %s" % it.get("sheet_no", "") if it.get("kind") == "sheet" else ""))
+        if any(it.get("kind") == "piece" for it in chunk):
             try:
                 domain.mark_labels_printed(conn, [it["id"] for it in chunk if it.get("kind") == "piece"])
             except sqlite3.Error:
@@ -143,34 +146,39 @@ def test_item(cfg) -> dict:
             "unit_no": 1, "total_units": 3, "priority": 1, "remake": False}
 
 
+def _bump(conn):
+    try:
+        conn.execute("UPDATE meta SET value = CAST(value AS INTEGER) + 1 WHERE key = 'data_version'")
+    except sqlite3.Error:
+        pass
+
+
 def watch(conn, cfg, folder, browser):
-    if os.path.exists(CURSOR):
-        last = int(open(CURSOR).read().strip() or 0)
-    else:
-        last = conn.execute("SELECT COALESCE(MAX(id), 0) FROM pieces").fetchone()[0]
-        with open(CURSOR, "w") as fh:
-            fh.write(str(last))
-    say("Watching for new orders. Labels already in the system are skipped (last piece id %d)." % last)
-    say("Leave this window open. Stop with Ctrl+C.")
+    say("Printing the platform's label queue in order. Leave this window open. Stop with Ctrl+C.")
     seq = [0]
     while True:
+        job = None
         try:
-            ids = [r[0] for r in conn.execute(
-                "SELECT p.id FROM pieces p JOIN orders o ON o.id = p.order_id "
-                "WHERE p.id > ? AND p.status = 'active' ORDER BY p.id LIMIT 200", (last,))]
-            if ids:
-                time.sleep(3)  # let the order finish saving (all its lines)
-                items = domain.labels(conn, cfg, piece_ids=ids)
-                send(conn, cfg, items, folder, browser, seq)
-                last = max(ids)
-                with open(CURSOR + ".tmp", "w") as fh:
-                    fh.write(str(last))
-                os.replace(CURSOR + ".tmp", CURSOR)
-            time.sleep(2)
+            job = conn.execute("SELECT * FROM print_jobs WHERE status = 'queued' ORDER BY id LIMIT 1").fetchone()
+            if job is None:
+                time.sleep(2)
+                continue
+            items = domain.print_job_items(conn, cfg, job)
+            say("job %d: %s (%d labels)" % (job["id"], job["title"], len(items)))
+            send(conn, cfg, items, folder, browser, seq)
+            conn.execute("UPDATE print_jobs SET status = 'done', error = NULL, done_at = ? WHERE id = ? AND status = 'queued'",
+                         (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), job["id"]))
+            _bump(conn)
         except KeyboardInterrupt:
             raise
         except Exception as exc:  # network share down, Edge busy...: wait and try again, never quit
             say("problem:", exc, "- trying again in 15 s")
+            try:
+                if job is not None:
+                    conn.execute("UPDATE print_jobs SET error = ? WHERE id = ?", (str(exc)[:300], job["id"]))
+                    _bump(conn)
+            except Exception:
+                pass
             time.sleep(15)
 
 

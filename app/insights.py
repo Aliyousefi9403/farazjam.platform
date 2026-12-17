@@ -15,7 +15,8 @@ from .db import utcnow
 
 TS = "%Y-%m-%dT%H:%M:%SZ"
 # Used until the factory has enough history of its own (hours a piece waits + is worked at a stage)
-DEFAULT_STAGE_HOURS = {"cutting": 6, "edging": 5, "drilling": 4, "washing": 2, "tempering": 6, "qc": 2, "assembly": 6}
+DEFAULT_STAGE_HOURS = {"cutting": 6, "edging": 5, "drilling": 4, "washing": 2, "tempering": 6, "qc": 2,
+                       "laminating": 8, "assembly": 6}
 
 
 def _parse(ts: str) -> datetime:
@@ -348,3 +349,97 @@ def agent_snapshot(conn, cfg) -> dict:
         "insights": overview(conn, cfg),
         "offcuts": domain.list_offcuts(conn),
     }
+
+
+# --------------------------------------------------------------------------- #
+# Delivery date for a NEW order, before it is saved (order entry screen)
+# --------------------------------------------------------------------------- #
+
+# m² a station finishes per working day until the factory has its own history.
+DEFAULT_THROUGHPUT_M2 = {"cutting": 150, "edging": 80, "drilling": 40, "washing": 150, "tempering": 120,
+                         "qc": 200, "laminating": 50, "assembly": 60}
+HANDOFF_DAYS = 0.15   # moving racks between stations, furnace cooling, etc.
+
+
+def stage_throughput(conn, cfg, days: int = 30) -> dict:
+    """Measured m²/working day per stage (days with at least one scan count as working days)."""
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime(TS)
+    rows = conn.execute(
+        "SELECT e.stage, e.at, p.width_mm * p.height_mm AS area FROM piece_events e JOIN pieces p ON p.id = e.piece_id "
+        "WHERE e.action = 'done' AND e.undone = 0 AND e.at >= ?", (since,)).fetchall()
+    area, days_seen = {}, {}
+    for r in rows:
+        day = (_parse(r["at"]) + timedelta(minutes=cfg.tz_offset_minutes)).strftime("%Y-%m-%d")
+        area[r["stage"]] = area.get(r["stage"], 0) + r["area"] / 1e6
+        days_seen.setdefault(r["stage"], set()).add(day)
+    out = {}
+    for st in domain.STAGE_CODES:
+        n = len(days_seen.get(st, ()))
+        if n >= 3:
+            out[st] = {"m2_per_day": round(max(area[st] / n, 5.0), 1), "measured": True, "days": n}
+        else:
+            out[st] = {"m2_per_day": float(DEFAULT_THROUGHPUT_M2[st]), "measured": False, "days": n}
+    return out
+
+
+def _add_working_days(start_local: datetime, work_days: float) -> datetime:
+    """Fridays are off. Whole days are counted from the next morning."""
+    d = start_local
+    left = work_days
+    while left > 0:
+        d = d + timedelta(days=1)
+        if d.weekday() == 4:  # Friday
+            continue
+        left -= 1
+    return d
+
+
+def estimate_new_order(conn, cfg, lines, priority: bool = False) -> dict:
+    on = domain.enabled_stages(conn)
+    need = {}
+    total = 0.0
+    for raw in lines or []:
+        try:
+            ln = domain.validate_line(raw)
+        except domain.DomainError:
+            continue
+        double = ln["kind"] == "double"
+        panes = [ln["a_tempered"], ln["b_tempered"]] if double else [ln["a_tempered"]]
+        a = domain.area_m2(ln["width_mm"], ln["height_mm"]) * ln["qty"]
+        for tempered in panes:
+            for st in domain.build_route(ln["edging"], ln["holes"], tempered, double, ln["laminated"], on):
+                need[st] = need.get(st, 0.0) + a
+            total += a
+    if not need:
+        return {"ok": False}
+    tp = stage_throughput(conn, cfg)
+    # Work already waiting for each stage (pieces that still have to pass it).
+    backlog = {}
+    q = ("SELECT p.route, p.current_stage, p.width_mm * p.height_mm AS area FROM pieces p JOIN orders o ON o.id = p.order_id "
+         "WHERE p.status = 'active' AND o.cancelled = 0" + (" AND o.priority = 1" if priority else ""))
+    for r in conn.execute(q):
+        route = r["route"].split(",")
+        if r["current_stage"] not in route:
+            continue
+        for st in route[route.index(r["current_stage"]):]:
+            backlog[st] = backlog.get(st, 0.0) + r["area"] / 1e6
+    t = 0.0
+    stages = []
+    for st in [c for c in domain.STAGE_CODES if c in need]:
+        rate = tp[st]["m2_per_day"]
+        start = max(t, backlog.get(st, 0.0) / rate)
+        end = start + need[st] / rate
+        stages.append({"stage": st, "name": domain.STAGE_NAMES[st], "m2": round(need[st], 1),
+                       "backlog_m2": round(backlog.get(st, 0.0), 1), "m2_per_day": rate, "measured": tp[st]["measured"],
+                       "start_day": round(start, 1), "end_day": round(end, 1)})
+        t = end + HANDOFF_DAYS
+    work_days = max(0.5, t)
+    local = datetime.now(timezone.utc) + timedelta(minutes=cfg.tz_offset_minutes)
+    ready = _add_working_days(local, -(-work_days // 1))
+    bottleneck = max(stages, key=lambda s: s["backlog_m2"] / s["m2_per_day"])
+    measured = all(s["measured"] for s in stages)
+    return {"ok": True, "m2": round(total, 1), "working_days": round(work_days, 1), "ready_date": ready.strftime("%Y-%m-%d"),
+            "stages": stages, "measured": measured,
+            "bottleneck": bottleneck["name"] if bottleneck["backlog_m2"] / bottleneck["m2_per_day"] >= 0.5 else None,
+            "basis": "از سرعت واقعی ایستگاه‌ها در ۳۰ روز گذشته" if measured else
+                     "تخمین اولیه؛ با اسکن‌های روزانه هر هفته دقیق‌تر می‌شود"}

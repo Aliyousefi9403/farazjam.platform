@@ -14,6 +14,20 @@
       g.textAlign = align || 'right'; g.direction = dir || 'rtl';
       g.fillText(String(s), x, y, maxW);
     }
+    if (it.kind === 'sheet') {
+      // Sheet header: black band, "sheet k of N", piece count, glass, first sizes.
+      g.fillRect(0, 0, 60, 11);
+      g.fillStyle = '#fff';
+      txt(it.sheet_no ? 'ورق ' + fa(it.sheet_no) + ' از ' + fa(it.sheet_count) : 'بزرگ‌تر از ورق', 58, 8.2, 6.4, 40);
+      txt('برش ' + fa(it.batch_no), 2, 8, 3.6, 16, 'left');
+      g.fillStyle = '#000';
+      txt(fa(it.count) + ' قطعه', 58, 20, 6.2, 56);
+      txt(fa(it.thickness) + ' میل ' + (it.glass_type || ''), 58, 26.5, 3.8, 56);
+      const sz = (it.sizes || []).map(s => cm(s[0]) + '×' + cm(s[1])).join('  ');
+      txt(sz, 2, 32.5, 3.0, 56, 'left', 'ltr');
+      g.fillRect(2, 35, 56, 0.4);
+      txt('برچسب‌های بعدی مال همین ورق است', 58, 39, 2.6, 56);
+    } else {
     // header: piece code (left) and unit n/N (right)
     txt(it.code, 2, 5, 3.6, 38, 'left', 'ltr');
     if (it.kind === 'piece') txt(fa(it.unit_no) + '/' + fa(it.total_units), 58, 5, 3.4, 16);
@@ -30,13 +44,14 @@
       txt(fa(it.thickness) + ' میل ' + (it.glass_type || '') + (it.spacer_mm ? '  |  اسپیسر ' + fa(it.spacer_mm) : ''), 58, 25.5, 3.3, 33);
       const tags = [];
       if (it.tempered) tags.push('سکوریت');
-      if (it.pane) tags.push('دوجداره ' + it.pane);
+      if (it.pane) tags.push((it.laminated ? 'لمینت ' : 'دوجداره ') + it.pane);
       if (it.holes) tags.push(fa(it.holes) + ' سوراخ');
       if (it.edging) tags.push('ابزار');
       if (it.remake) tags.push('جایگزین');
       txt(tags.join('  |  '), 58, 30.5, 3.2, 33);
       const foot = [];
       if (it.priority) foot.push('فوری');
+      if (it.sheet_no) foot.push('ورق ' + fa(it.sheet_no));
       if (it.order_no) foot.push('سفارش ' + fa(it.order_no));
       txt(foot.join('  |  '), 58, 36, 3.2, 33);
     } else {
@@ -44,6 +59,7 @@
       txt('قفسه ' + (it.rack || '—'), 58, 27, 3.5, 33);
     }
     txt('سانتی‌متر', 58, 39, 2.4, 20);
+    }
     // pack to 1 bit per pixel (1 = white), rows top-down
     const a = g.getImageData(0, 0, c.width, c.height).data;
     let raw = '';

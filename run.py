@@ -22,7 +22,7 @@ import socket  # noqa: E402
 import threading  # noqa: E402
 import time  # noqa: E402
 
-from app import auth, domain, insights  # noqa: E402
+from app import auth, domain, finance, insights, scanners  # noqa: E402
 from app.config import load_config  # noqa: E402
 from app.db import Database, utcnow  # noqa: E402
 from app.server import VERSION, App, make_server  # noqa: E402
@@ -79,6 +79,8 @@ def background_jobs(db: Database, cfg, stop: threading.Event) -> None:
     interval = max(0.25, float(cfg.backup_interval_hours)) * 3600
     last_backup = 0.0
     last_rules = 0.0
+    last_finance = 0.0
+    finance_seen = {}
     while not stop.wait(60):
         try:
             if time.time() - last_backup >= interval:
@@ -92,6 +94,10 @@ def background_jobs(db: Database, cfg, stop: threading.Event) -> None:
                 if n:
                     log.info("Rule agent added %d suggestions", n)
                 last_rules = time.time()
+            if cfg.finance_dir and time.time() - last_finance >= 600:
+                last_finance = time.time()
+                for r in finance.import_folder(db, cfg.finance_dir, finance_seen):
+                    log.info("Sepidar %s %s: %d rows imported", r["src"], r["kind"], r["rows"])
         except Exception:
             log.exception("Background job failed (will retry)")
 
@@ -148,6 +154,14 @@ def main(argv=None) -> int:
     except OSError as e:
         log.error("Cannot listen on port %s: %s. Is the server already running?", cfg.port, e)
         return 2
+    with db.write() as conn:
+        n = domain.reroute_active(conn, None)
+    if n:
+        log.info("Routes of %d pieces updated to the active stations", n)
+    try:
+        scanners.start_tcp(db, cfg.host, int(cfg.scanner_tcp_port))
+    except OSError as e:
+        log.warning("Scanner TCP port %s not available: %s", cfg.scanner_tcp_port, e)
     stop = threading.Event()
     threading.Thread(target=background_jobs, args=(db, cfg, stop), daemon=True, name="jobs").start()
 

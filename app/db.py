@@ -285,7 +285,74 @@ CREATE INDEX ix_camera_obs_ch ON camera_obs(ch, ts);
 CREATE INDEX ix_camera_obs_ts ON camera_obs(ts)
 """
 
-MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3]
+# v4: laminated lines, the label print queue, Wi-Fi scanners, and sales figures read from Sepidar.
+SCHEMA_V4 = """
+ALTER TABLE order_lines ADD COLUMN laminated INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE print_jobs (
+    id          INTEGER PRIMARY KEY,
+    kind        TEXT NOT NULL,
+    ref_id      INTEGER,
+    title       TEXT NOT NULL,
+    items       TEXT NOT NULL,
+    count       INTEGER NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'done', 'failed', 'cancelled')),
+    error       TEXT,
+    created_by  INTEGER REFERENCES users(id),
+    created_at  TEXT NOT NULL,
+    done_at     TEXT
+);
+CREATE INDEX ix_print_jobs_status ON print_jobs(status, id);
+
+CREATE TABLE scanners (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT NOT NULL,
+    station     TEXT NOT NULL,
+    key_hash    TEXT NOT NULL UNIQUE,
+    ip          TEXT,
+    active      INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL,
+    last_seen   TEXT,
+    last_code   TEXT,
+    last_result TEXT,
+    scans       INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE fin_invoices (
+    id          INTEGER PRIMARY KEY,
+    src         TEXT NOT NULL,
+    number      INTEGER NOT NULL,
+    date        TEXT NOT NULL,
+    party_code  TEXT,
+    party_name  TEXT,
+    net         REAL NOT NULL,
+    state       INTEGER,
+    UNIQUE (src, number, date)
+);
+CREATE INDEX ix_fin_inv_date ON fin_invoices(date);
+
+CREATE TABLE fin_items (
+    id          INTEGER PRIMARY KEY,
+    src         TEXT NOT NULL,
+    number      INTEGER NOT NULL,
+    date        TEXT NOT NULL,
+    item        TEXT NOT NULL,
+    qty         REAL,
+    net         REAL NOT NULL
+);
+CREATE INDEX ix_fin_items_date ON fin_items(date);
+
+CREATE TABLE fin_parties (
+    id          INTEGER PRIMARY KEY,
+    src         TEXT NOT NULL,
+    code        TEXT,
+    name        TEXT NOT NULL,
+    remaining   REAL NOT NULL DEFAULT 0,
+    UNIQUE (src, code, name)
+)
+"""
+
+MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3, SCHEMA_V4]
 
 
 def _migrate(conn: sqlite3.Connection) -> None:

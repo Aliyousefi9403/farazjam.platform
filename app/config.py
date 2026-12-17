@@ -46,6 +46,10 @@ DEFAULTS = {
     "order_no_start": 1001,
     # Glass weight used for truck loading (kg per m² per mm of thickness)
     "glass_kg_per_m2_mm": 2.5,
+    # Wi-Fi scanners in "TCP client" mode connect to this port (0 = off). HTTP scanners use the main port.
+    "scanner_tcp_port": 9200,
+    # Where tools/sepidar-finance.ps1 writes its read-only CSV export (checked every 10 minutes; "" = off)
+    "finance_dir": "\\\\192.168.1.150\\Salon\\FJ-Finance",
 }
 
 

@@ -24,7 +24,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from . import admin, auth, cameras, domain, insights, optyway
+from . import admin, auth, cameras, domain, finance, insights, optyway, scanners
 from .db import Database
 
 log = logging.getLogger("farazjam.http")
@@ -179,8 +179,12 @@ def api_me(req):
 def api_meta(req):
     with req.db.read() as conn:
         glass_types = admin.list_glass_types(conn)
+        on = domain.enabled_stages(conn)
+        labels = domain.label_settings(conn)
     return {
-        "stages": [{"code": c, "name": n} for c, n in domain.STAGES],
+        "stages": [{"code": c, "name": domain.STAGE_NAMES[c]} for c in on],
+        "stages_all": [{"code": c, "name": n, "on": c in on} for c, n in domain.STAGES],
+        "labels": labels,
         "piece_status": domain.PIECE_STATUS,
         "order_states": domain.ORDER_STATE_NAMES,
         "roles": auth.ROLE_NAMES,
@@ -358,7 +362,7 @@ def api_batches(req):
         return {"items": domain.list_batches(conn, req.q("status", "all"))}
 
 
-@route("POST", "/api/cutting/batches", role="office", write=True)
+@route("POST", "/api/cutting/batches", role="manager", write=True)
 def api_batch_create(req):
     data = req.json()
     with req.db.write() as conn:
@@ -375,7 +379,7 @@ def api_batch(req):
         return b
 
 
-@route("POST", "/api/cutting/batches/{id}/add", role="office", write=True)
+@route("POST", "/api/cutting/batches/{id}/add", role="manager", write=True)
 def api_batch_add(req):
     with req.db.write() as conn:
         n = domain.batch_add_pieces(conn, req.user["id"], req.int_param("id"), req.json().get("piece_ids"), req.cfg)
@@ -392,7 +396,7 @@ def api_batch_cut(req):
     return res
 
 
-@route("POST", "/api/cutting/batches/{id}/cancel", role="office", write=True)
+@route("POST", "/api/cutting/batches/{id}/cancel", role="manager", write=True)
 def api_batch_cancel(req):
     with req.db.write() as conn:
         domain.cancel_batch(conn, req.user["id"], req.int_param("id"))
@@ -492,6 +496,142 @@ def api_camera_observations(req):
     with req.db.write() as conn:
         n = _camera_call(lambda: cameras.add_observations(conn, source or "agent", data.get("items")))
     return {"saved": n}
+
+
+# --------------------------------------------------------------------------- #
+# Stations, label printing, Wi-Fi scanners, order estimate, sales (Sepidar)
+# --------------------------------------------------------------------------- #
+
+
+@route("POST", "/api/settings/stages", role="admin", write=True)
+def api_set_stages(req):
+    with req.db.write() as conn:
+        return domain.set_enabled_stages(conn, req.user["id"], req.json().get("stages"))
+
+
+@route("GET", "/api/settings/labels", role="office")
+def api_label_settings(req):
+    with req.db.read() as conn:
+        return {"settings": domain.label_settings(conn)}
+
+
+@route("POST", "/api/settings/labels", role="manager", write=True)
+def api_label_settings_save(req):
+    with req.db.write() as conn:
+        return {"settings": domain.save_label_settings(conn, req.user["id"], req.json())}
+
+
+@route("GET", "/api/print/jobs", role="office")
+def api_print_jobs(req):
+    with req.db.read() as conn:
+        return {"items": domain.list_print_jobs(conn, min(int(req.q("limit", 30)), 200))}
+
+
+@route("POST", "/api/print/jobs/{id}/cancel", role="office", write=True)
+def api_print_job_cancel(req):
+    with req.db.write() as conn:
+        domain.cancel_print_job(conn, req.user["id"], req.int_param("id"))
+    return {"ok": True}
+
+
+@route("POST", "/api/print/jobs/{id}/retry", role="office", write=True)
+def api_print_job_retry(req):
+    with req.db.write() as conn:
+        domain.retry_print_job(conn, req.user["id"], req.int_param("id"))
+    return {"ok": True}
+
+
+@route("POST", "/api/print/order/{id}", role="office", write=True)
+def api_print_order(req):
+    with req.db.write() as conn:
+        return {"count": domain.queue_order_labels(conn, req.user["id"], req.int_param("id"))}
+
+
+@route("POST", "/api/print/batch/{id}", write=True)
+def api_print_batch(req):
+    sheet = req.json().get("sheet")
+    with req.db.write() as conn:
+        return domain.queue_batch_labels(conn, req.cfg, req.user["id"], req.int_param("id"),
+                                         int(sheet) if sheet not in (None, "") else None)
+
+
+@route("GET", "/api/cutting/batches/{id}/plan")
+def api_batch_plan(req):
+    with req.db.read() as conn:
+        plan = domain.batch_label_plan(conn, req.cfg, req.int_param("id"))
+        jobs = [dict(r) for r in conn.execute(
+            "SELECT id, title, count, status, created_at, done_at FROM print_jobs WHERE kind = 'batch' AND ref_id = ? "
+            "ORDER BY id DESC LIMIT 10", (req.int_param("id"),))]
+    return {"sheets": plan["sheets"], "sheet_count": plan["sheet_count"], "jobs": jobs}
+
+
+@route("POST", "/api/orders/estimate", role="office")
+def api_order_estimate(req):
+    data = req.json()
+    with req.db.read() as conn:
+        return insights.estimate_new_order(conn, req.cfg, data.get("lines"), bool(data.get("priority")))
+
+
+@route("GET", "/api/device/scan", role=None)
+@route("POST", "/api/device/scan", role=None)
+def api_device_scan(req):
+    key, code = req.q("key"), req.q("code")
+    if req.method == "POST" and req.body:
+        text = req.body.decode("utf-8", "replace").strip()
+        if text.startswith("{"):
+            try:
+                d = json.loads(text)
+                key, code = d.get("key") or key, d.get("code") or d.get("barcode") or code
+            except ValueError:
+                pass
+        elif "=" in text and ("code=" in text or "key=" in text):
+            form = parse_qs(text)
+            key = (form.get("key") or [key])[0]
+            code = (form.get("code") or form.get("barcode") or [code])[0]
+        elif not code:
+            code = text
+    status, out = scanners.device_scan(req.db, code, key=key)
+    if status != 200:
+        raise HttpError(status, out.get("error") or "خطا")
+    return out
+
+
+@route("GET", "/api/scanners", role="admin")
+def api_scanners(req):
+    with req.db.read() as conn:
+        return {"items": scanners.list_scanners(conn), "tcp_port": int(req.cfg.scanner_tcp_port)}
+
+
+@route("POST", "/api/scanners", role="admin", write=True)
+def api_scanner_create(req):
+    with req.db.write() as conn:
+        return scanners.create_scanner(conn, req.user["id"], req.json())
+
+
+@route("PATCH", "/api/scanners/{id}", role="admin", write=True)
+def api_scanner_update(req):
+    with req.db.write() as conn:
+        scanners.update_scanner(conn, req.user["id"], req.int_param("id"), req.json())
+    return {"ok": True}
+
+
+@route("GET", "/api/finance", role="manager")
+def api_finance(req):
+    with req.db.read() as conn:
+        return finance.summary(conn, req.cfg)
+
+
+@route("POST", "/api/finance/import", role="admin", write=True)
+def api_finance_import(req):
+    files = req.json().get("files") or []
+    out = []
+    with req.db.write() as conn:
+        for f in files[:12]:
+            try:
+                out.append(finance.import_text(conn, str(f.get("name")), str(f.get("text") or "")))
+            except finance.FinanceError as e:
+                raise HttpError(400, e.message if hasattr(e, "message") else str(e))
+    return {"imported": out}
 
 
 @route("GET", "/api/optyway/settings", role="office")
@@ -671,7 +811,7 @@ def api_labels_printed(req):
 # --------------------------------------------------------------------------- #
 
 
-@route("GET", "/api/insights", role="office")
+@route("GET", "/api/insights", role="manager")
 def api_insights(req):
     with req.db.read() as conn:
         return insights.overview(conn, req.cfg)
@@ -684,7 +824,7 @@ def api_insights_run(req):
     return {"created": n}
 
 
-@route("GET", "/api/suggestions", role="office")
+@route("GET", "/api/suggestions", role="manager")
 def api_suggestions(req):
     with req.db.read() as conn:
         return {"items": insights.list_suggestions(conn, req.q("status", "pending"), min(int(req.q("limit", 100)), 500))}
@@ -972,7 +1112,7 @@ class Handler(BaseHTTPRequestHandler):
             req = Request(app, self, method, path, query, body, agent, None, params)
             return self._run(req, fn, method)
 
-        if method != "GET" and self.headers.get("X-FJ-Client") != "1":
+        if method != "GET" and self.headers.get("X-FJ-Client") != "1" and path != "/api/device/scan":
             self._send_json(403, {"error": "درخواست نامعتبر (CSRF)"})
             return 403
 
