@@ -29,14 +29,14 @@ Write-Host "Printer:" $queue
 #   sony-label.txt : "width height gap" in mm, default "60 40 3"
 #   sony-mode.txt  : "raw" (default, TSPL straight to the printer) or "driver" (old picture mode)
 #   sony-tspl.txt  : extra TSPL lines, e.g. "DIRECTION 0" or "DENSITY 10" or "SHIFT 8"
-$lw = 60; $lh = 40; $gap = 3; $sendMode = "raw"; $extra = ""
+$lw = 60; $lh = 40; $gap = 3; $sendMode = "raw"; $extra = ""; $fixedSize = $false
 $f = Join-Path $root "sony-label.txt"
-if (Test-Path -LiteralPath $f) { $p = ([IO.File]::ReadAllText($f)).Trim() -split '\s+'; if ($p.Count -ge 3) { $lw = [double]$p[0]; $lh = [double]$p[1]; $gap = [double]$p[2] } }
+if (Test-Path -LiteralPath $f) { $p = ([IO.File]::ReadAllText($f)).Trim() -split '\s+'; if ($p.Count -ge 3) { $lw = [double]$p[0]; $lh = [double]$p[1]; $gap = [double]$p[2]; $fixedSize = $true } }
 $f = Join-Path $root "sony-mode.txt"
 if (Test-Path -LiteralPath $f) { $sendMode = ([IO.File]::ReadAllText($f)).Trim().ToLower() }
 $f = Join-Path $root "sony-tspl.txt"
 if (Test-Path -LiteralPath $f) { $extra = ([IO.File]::ReadAllText($f)).Trim() }
-Write-Host ("Label: " + $lw + " x " + $lh + " mm, gap " + $gap + " mm, mode " + $sendMode)
+if ($fixedSize) { Write-Host ("Label: " + $lw + " x " + $lh + " mm, gap " + $gap + " mm, mode " + $sendMode) } else { Write-Host ("Label size: measured by the printer (Sony-calibrate.bat), mode " + $sendMode) }
 
 Add-Type -TypeDefinition @"
 using System;
@@ -71,7 +71,9 @@ public class FJRaw {
 function Tspl($bits) {
   # TSPL: size + gap, then the 480 x 320 bitmap (60 bytes per row; bit 0 = black, 1 = white)
   $enc = [Text.Encoding]::ASCII
-  $head = "SIZE " + $lw + " mm," + $lh + " mm`r`nGAP " + $gap + " mm,0 mm`r`nDIRECTION 1`r`nREFERENCE 0,0`r`nSPEED 4`r`nDENSITY 9`r`nSET TEAR ON`r`n"
+  $head = ""
+  if ($fixedSize) { $head += "SIZE " + $lw + " mm," + $lh + " mm`r`nGAP " + $gap + " mm,0 mm`r`n" }
+  $head += "DIRECTION 1`r`nREFERENCE 0,0`r`nSPEED 4`r`nDENSITY 9`r`nSET TEAR ON`r`n"
   if ($extra) { $head += ($extra -replace "`r?`n", "`r`n") + "`r`n" }
   $head += "CLS`r`nBITMAP 0,0,60,320,0,"
   $tail = "`r`nPRINT 1,1`r`n"
@@ -120,7 +122,7 @@ function PrintOne($path) {
 
 if ($Mode -eq "calibrate") {
   # TSPL GAPDETECT: the printer feeds a few labels and learns where each label starts
-  $cmd = "SIZE " + $lw + " mm," + $lh + " mm`r`nGAP " + $gap + " mm,0 mm`r`nGAPDETECT`r`n"
+  if ($fixedSize) { $cmd = "SIZE " + $lw + " mm," + $lh + " mm`r`nGAP " + $gap + " mm,0 mm`r`nGAPDETECT`r`n" } else { $cmd = "GAPDETECT`r`n" }
   [FJRaw]::Send($queue, "FarazJam calibrate", [Text.Encoding]::ASCII.GetBytes($cmd))
   Write-Host "Calibration sent. The printer feeds 2-4 blank labels; then the red light should be off."
   exit
