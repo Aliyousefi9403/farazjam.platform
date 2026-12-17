@@ -29,11 +29,11 @@ Write-Host "Printer:" $queue
 #   sony-label.txt : "width height gap" in mm, default "60 40 3"
 #   sony-mode.txt  : "raw" (default, TSPL straight to the printer) or "driver" (old picture mode)
 #   sony-tspl.txt  : extra TSPL lines, e.g. "DIRECTION 0" or "DENSITY 10" or "SHIFT 8"
-$lw = 60; $lh = 40; $gap = 3; $mode = "raw"; $extra = ""
+$lw = 60; $lh = 40; $gap = 3; $sendMode = "raw"; $extra = ""
 $f = Join-Path $root "sony-label.txt"
 if (Test-Path -LiteralPath $f) { $p = ([IO.File]::ReadAllText($f)).Trim() -split '\s+'; if ($p.Count -ge 3) { $lw = [double]$p[0]; $lh = [double]$p[1]; $gap = [double]$p[2] } }
 $f = Join-Path $root "sony-mode.txt"
-if (Test-Path -LiteralPath $f) { $mode = ([IO.File]::ReadAllText($f)).Trim().ToLower() }
+if (Test-Path -LiteralPath $f) { $sendMode = ([IO.File]::ReadAllText($f)).Trim().ToLower() }
 $f = Join-Path $root "sony-tspl.txt"
 if (Test-Path -LiteralPath $f) { $extra = ([IO.File]::ReadAllText($f)).Trim() }
 Write-Host ("Label: " + $lw + " x " + $lh + " mm, gap " + $gap + " mm, mode " + $mode)
@@ -86,7 +86,7 @@ function PrintOne($path) {
   $bits = [IO.File]::ReadAllBytes($path)
   if ($bits.Length -ne 19200) { throw "Not a label file: $path" }
   if (Test-Path -LiteralPath (Join-Path $root "sony-invert.txt")) { for ($i = 0; $i -lt $bits.Length; $i++) { $bits[$i] = 255 - $bits[$i] } }
-  if ($mode -ne "driver") {
+  if ($sendMode -ne "driver") {
     [FJRaw]::Send($queue, "FarazJam " + [IO.Path]::GetFileName($path), (Tspl $bits))
     return
   }
