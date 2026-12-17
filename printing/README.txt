@@ -12,6 +12,9 @@ Sony laptop (printer)
   3. Double-click Sony-test.bat -> one TEST label must come out. (First time it may ask
      which printer: type the number of the TE200.)
   4. Double-click Sony-watch.bat and leave it open all day.
+  Labels are sent in the printer's own language (TSPL) with the exact size and gap.
+  New roll, red light or labels across the gap: run Sony-calibrate.bat once.
+  Label size other than 60 x 40: create sony-label.txt with "width height gap" in mm.
 
 Office PC (runs the platform, C:\farazjam.platform-main)
   1. Double-click printing\Office-test.bat -> the Sony prints a second TEST label.

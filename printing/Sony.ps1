@@ -25,10 +25,72 @@ if (-not $queue -or -not ($all -contains $queue)) {
 }
 Write-Host "Printer:" $queue
 
+# --- label size and mode (optional files next to this script)
+#   sony-label.txt : "width height gap" in mm, default "60 40 3"
+#   sony-mode.txt  : "raw" (default, TSPL straight to the printer) or "driver" (old picture mode)
+#   sony-tspl.txt  : extra TSPL lines, e.g. "DIRECTION 0" or "DENSITY 10" or "SHIFT 8"
+$lw = 60; $lh = 40; $gap = 3; $mode = "raw"; $extra = ""
+$f = Join-Path $root "sony-label.txt"
+if (Test-Path -LiteralPath $f) { $p = ([IO.File]::ReadAllText($f)).Trim() -split '\s+'; if ($p.Count -ge 3) { $lw = [double]$p[0]; $lh = [double]$p[1]; $gap = [double]$p[2] } }
+$f = Join-Path $root "sony-mode.txt"
+if (Test-Path -LiteralPath $f) { $mode = ([IO.File]::ReadAllText($f)).Trim().ToLower() }
+$f = Join-Path $root "sony-tspl.txt"
+if (Test-Path -LiteralPath $f) { $extra = ([IO.File]::ReadAllText($f)).Trim() }
+Write-Host ("Label: " + $lw + " x " + $lh + " mm, gap " + $gap + " mm, mode " + $mode)
+
+Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public class FJRaw {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  public class DOCINFO { public string pDocName; public string pOutputFile; public string pDataType; }
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool OpenPrinter(string n, out IntPtr h, IntPtr d);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool ClosePrinter(IntPtr h);
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern int StartDocPrinter(IntPtr h, int level, [In] DOCINFO di);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool EndDocPrinter(IntPtr h);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool StartPagePrinter(IntPtr h);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool EndPagePrinter(IntPtr h);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool WritePrinter(IntPtr h, byte[] b, int n, out int w);
+  public static void Send(string printer, string doc, byte[] data) {
+    IntPtr h;
+    if (!OpenPrinter(printer, out h, IntPtr.Zero)) throw new Exception("OpenPrinter failed " + Marshal.GetLastWin32Error());
+    try {
+      DOCINFO di = new DOCINFO(); di.pDocName = doc; di.pDataType = "RAW";
+      if (StartDocPrinter(h, 1, di) == 0) throw new Exception("StartDocPrinter failed " + Marshal.GetLastWin32Error());
+      try {
+        StartPagePrinter(h);
+        int w;
+        if (!WritePrinter(h, data, data.Length, out w) || w != data.Length) throw new Exception("WritePrinter failed " + Marshal.GetLastWin32Error());
+        EndPagePrinter(h);
+      } finally { EndDocPrinter(h); }
+    } finally { ClosePrinter(h); }
+  }
+}
+"@
+
+function Tspl($bits) {
+  # TSPL: size + gap, then the 480 x 320 bitmap (60 bytes per row; bit 0 = black, 1 = white)
+  $enc = [Text.Encoding]::ASCII
+  $head = "SIZE " + $lw + " mm," + $lh + " mm`r`nGAP " + $gap + " mm,0 mm`r`nDIRECTION 1`r`nREFERENCE 0,0`r`nSPEED 4`r`nDENSITY 9`r`nSET TEAR ON`r`n"
+  if ($extra) { $head += ($extra -replace "`r?`n", "`r`n") + "`r`n" }
+  $head += "CLS`r`nBITMAP 0,0,60,320,0,"
+  $tail = "`r`nPRINT 1,1`r`n"
+  $ms = New-Object IO.MemoryStream
+  $b = $enc.GetBytes($head); $ms.Write($b, 0, $b.Length)
+  $ms.Write($bits, 0, $bits.Length)
+  $b = $enc.GetBytes($tail); $ms.Write($b, 0, $b.Length)
+  return ,$ms.ToArray()
+}
+
 function PrintOne($path) {
   $bits = [IO.File]::ReadAllBytes($path)
   if ($bits.Length -ne 19200) { throw "Not a label file: $path" }
-  # 480 x 320 dots, 1 bit per pixel, top-down BMP header + black/white palette
+  if (Test-Path -LiteralPath (Join-Path $root "sony-invert.txt")) { for ($i = 0; $i -lt $bits.Length; $i++) { $bits[$i] = 255 - $bits[$i] } }
+  if ($mode -ne "driver") {
+    [FJRaw]::Send($queue, "FarazJam " + [IO.Path]::GetFileName($path), (Tspl $bits))
+    return
+  }
+  # old picture mode through the Windows driver
   $mem = New-Object IO.MemoryStream
   $bw = New-Object IO.BinaryWriter($mem)
   $bw.Write([byte]66); $bw.Write([byte]77)
@@ -41,13 +103,13 @@ function PrintOne($path) {
     if (-not $doc.PrinterSettings.IsValid) { throw "Printer not available: $queue" }
     $doc.PrintController = New-Object Drawing.Printing.StandardPrintController
     $doc.DocumentName = "FarazJam " + [IO.Path]::GetFileName($path)
-    $doc.DefaultPageSettings.Landscape = $false
     $doc.DefaultPageSettings.Margins = New-Object Drawing.Printing.Margins(0, 0, 0, 0)
-    $doc.DefaultPageSettings.PaperSize = New-Object Drawing.Printing.PaperSize("FJ60x40", 236, 157)
+    $doc.DefaultPageSettings.PaperSize = New-Object Drawing.Printing.PaperSize("FJ", [int]($lw / 0.254), [int]($lh / 0.254))
     $doc.add_PrintPage({
       param($s, $e)
       $g = $e.Graphics
       $g.PageUnit = [Drawing.GraphicsUnit]::Millimeter
+      $g.TranslateTransform(-$e.PageSettings.HardMarginX * 0.254, -$e.PageSettings.HardMarginY * 0.254)
       $g.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::NearestNeighbor
       $g.DrawImage($img, (New-Object Drawing.RectangleF(0, 0, 60, 40)))
       $e.HasMorePages = $false
@@ -56,6 +118,13 @@ function PrintOne($path) {
   } finally { $doc.Dispose(); $img.Dispose(); $bw.Close(); $mem.Close() }
 }
 
+if ($Mode -eq "calibrate") {
+  # TSPL GAPDETECT: the printer feeds a few labels and learns where each label starts
+  $cmd = "SIZE " + $lw + " mm," + $lh + " mm`r`nGAP " + $gap + " mm,0 mm`r`nGAPDETECT`r`n"
+  [FJRaw]::Send($queue, "FarazJam calibrate", [Text.Encoding]::ASCII.GetBytes($cmd))
+  Write-Host "Calibration sent. The printer feeds 2-4 blank labels; then the red light should be off."
+  exit
+}
 if ($Mode -eq "test") {
   PrintOne (Join-Path $root "test.fjb")
   Write-Host "Sent one test label. Check it, then scan its QR with a phone."
