@@ -13,6 +13,7 @@ const NAV = [
   ['#/dispatch', 'بارگیری', '⛟', 'floor', true],
   ['#/offcuts', 'ته‌برش‌ها', '▦', 'floor', false],
   ['#/insights', 'هوش تولید', '✦', 'office', false],
+  ['#/cameras', 'دوربین‌ها', '◉', 'manager', false],
   ['#/settings', 'تنظیمات', '⚙', 'floor', false],
 ];
 
@@ -37,6 +38,7 @@ const ROUTES = [
   [/^\/search$/, 'search', 'جستجو'],
   [/^\/settings$/, 'settings', 'تنظیمات'],
   [/^\/insights$/, 'insights', 'هوش تولید'],
+  [/^\/cameras$/, 'cameras', 'دوربین‌ها'],
   [/^\/print\/labels$/, 'print-labels', 'چاپ برچسب'],
   [/^\/print\/cutting\/(\d+)$/, 'print-cutting', 'لیست برش'],
   [/^\/print\/opty\/(\d+)$/, 'print-opty', 'ورود به دستگاه برش'],

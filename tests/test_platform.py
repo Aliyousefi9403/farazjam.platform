@@ -13,7 +13,7 @@ import unittest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from app import admin, optyway, auth, domain, insights, packing  # noqa: E402
+from app import admin, optyway, auth, cameras, domain, insights, packing  # noqa: E402
 from app.config import load_config  # noqa: E402
 from app.db import Database, utcnow  # noqa: E402
 from app.server import App, make_server  # noqa: E402
@@ -319,6 +319,105 @@ class PackingTests(unittest.TestCase):
         self.assertEqual(len(est["oversize"]), 1)
 
 
+JPEG = b"\xff\xd8\xff\xe0fake-jpeg\xff\xd9"
+
+
+class FakeNvr(threading.Thread):
+    """A Hikvision-like NVR with basic auth: only the main stream (x01) has snapshots."""
+
+    def __init__(self):
+        super().__init__(daemon=True)
+        import base64
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        want = "Basic " + base64.b64encode(b"viewer:pw").decode()
+        hits = self.hits = []
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                hits.append(self.path)
+                if self.headers.get("Authorization") != want:
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Basic realm="nvr"')
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                if self.path.endswith("01/picture"):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", str(len(JPEG)))
+                    self.end_headers()
+                    self.wfile.write(JPEG)
+                else:
+                    self.send_response(404)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+
+        self.httpd = HTTPServer(("127.0.0.1", 0), H)
+        self.port = self.httpd.server_address[1]
+
+    def run(self):
+        self.httpd.serve_forever()
+
+
+class CameraTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp, self.cfg, self.db = make_env()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_settings_validation_and_password_hidden(self):
+        with self.db.write() as conn:
+            for bad in ("8.8.8.8", "127.0.0.1", "nvr.example.com"):
+                with self.assertRaises(cameras.CameraError):
+                    cameras.save_settings(conn, {"host": bad})
+            s = cameras.save_settings(conn, {"host": "192.168.1.64", "user": "viewer", "password": "pw", "channels": 4,
+                                             "names": {"1": "میز برش", "9": "x"}, "hidden": [4, 99]})
+            self.assertEqual(s["names"], {"1": "میز برش"})
+            self.assertEqual(s["hidden"], [4])
+            s = cameras.save_settings(conn, {"user": "viewer2"})  # empty password keeps the old one
+            self.assertEqual(s["password"], "pw")
+        pub = cameras.public_settings(s)
+        self.assertNotIn("password", pub)
+        self.assertTrue(pub["has_password"])
+        self.assertEqual([c["ch"] for c in cameras.channel_list(s)], [1, 2, 3])
+
+    def test_snapshot_fallback_auth_and_cache(self):
+        nvr = FakeNvr()
+        nvr.start()
+        try:
+            s = dict(cameras.DEFAULTS, host="127.0.0.1", port=nvr.port, user="viewer", password="pw", channels=4)
+            cameras._cache.clear()
+            self.assertEqual(cameras.snapshot(s, 2), JPEG)
+            self.assertIn("/ISAPI/Streaming/channels/202/picture", nvr.hits)
+            n = len(nvr.hits)
+            self.assertEqual(cameras.snapshot(s, 2), JPEG)  # cached
+            self.assertEqual(len(nvr.hits), n)
+            cameras._cache.clear()
+            with self.assertRaises(cameras.CameraError) as e:
+                cameras.snapshot(dict(s, password="wrong"), 3)
+            self.assertIn("رمز", e.exception.message)
+            with self.assertRaises(cameras.CameraError):
+                cameras.snapshot(s, 9)
+        finally:
+            nvr.httpd.shutdown()
+            cameras._cache.clear()
+
+    def test_observations(self):
+        with self.db.write() as conn:
+            n = cameras.add_observations(conn, "vision", [{"ch": 1, "people": 3, "vehicles": 0, "busy": 80},
+                                                           {"ch": "x"}, {"ch": 2, "people": -5}])
+            self.assertEqual(n, 2)
+        with self.db.read() as conn:
+            obs = cameras.latest_observations(conn)
+            self.assertEqual(obs["1"]["people"], 3)
+            self.assertEqual(obs["2"]["people"], 0)
+            self.assertEqual(cameras.hourly(conn, 1)[0]["people_max"], 3)
+
+
 class ApiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -408,6 +507,35 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/scan", {"code": code, "stage": "edging"}, floor)[0], 200)
         with self.db.write() as conn:
             conn.execute("UPDATE users SET station = NULL")
+
+    def test_cameras_api(self):
+        office = self.login("office")
+        self.assertEqual(self.call("GET", "/api/cameras", None, office)[0], 403)
+        adm = self.login("admin")
+        s, body, _ = self.call("GET", "/api/cameras", None, adm)
+        self.assertEqual(s, 200, body)
+        self.assertEqual(self.call("GET", "/api/cameras/1/snapshot.jpg", None, adm)[0], 409)
+        s, body, _ = self.call("POST", "/api/cameras/settings", {"host": "192.168.1.64", "password": "secret"}, adm)
+        self.assertEqual(s, 200, body)
+        self.assertNotIn("secret", json.dumps(body))
+        self.assertEqual(self.call("POST", "/api/cameras/settings", {"host": "1.1.1.1"}, adm)[0], 400)
+        with self.db.write() as conn:
+            token = admin.create_token(conn, 1, {"name": "vision", "scope": "suggest"})
+        auth_h = {"Authorization": "Bearer " + token, "Content-Type": "application/json"}
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("GET", "/api/cameras", headers=auth_h)
+        r = c.getresponse(); body = json.loads(r.read())
+        self.assertEqual(r.status, 200)
+        self.assertNotIn("secret", json.dumps(body))
+        c.request("POST", "/api/cameras/observations", json.dumps({"items": [{"ch": 1, "people": 2}]}), auth_h)
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 200)
+        c.request("POST", "/api/cameras/settings", json.dumps({"host": "192.168.1.65"}), auth_h)
+        r = c.getresponse(); r.read()
+        self.assertEqual(r.status, 403)
+        c.close()
+        s, body, _ = self.call("GET", "/api/cameras", None, adm)
+        self.assertEqual(body["observations"]["1"]["people"], 2)
 
     def test_static(self):
         s, body, _ = self.call("GET", "/", csrf=False)

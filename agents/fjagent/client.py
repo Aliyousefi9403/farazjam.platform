@@ -32,6 +32,24 @@ class Platform:
         except urllib.error.URLError as e:
             raise PlatformError("cannot reach platform at %s (%s)" % (self.base, e.reason))
 
+    def get_bytes(self, path: str, timeout: int = 15) -> bytes:
+        """Raw GET (camera snapshots). Raises PlatformError with the platform's Persian message."""
+        req = urllib.request.Request(self.base + path, headers={"Authorization": "Bearer " + self.token})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            try:
+                msg = json.loads(e.read().decode("utf-8")).get("error")
+            except Exception:
+                msg = str(e)
+            raise PlatformError("GET %s -> %s: %s" % (path, e.code, msg))
+        except urllib.error.URLError as e:
+            raise PlatformError("cannot reach platform at %s (%s)" % (self.base, e.reason))
+
+    def post(self, path: str, body) -> dict:
+        return self._req("POST", path, body)
+
     def snapshot(self) -> dict:
         return self._req("GET", "/api/agent/snapshot")
 

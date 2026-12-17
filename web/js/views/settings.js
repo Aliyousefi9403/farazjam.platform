@@ -11,7 +11,7 @@ export default async function settings() {
     // Quick links (mobile "more" menu)
     el.appendChild(h('div', { class: 'stations' },
       [['#/insights', '✦', 'هوش تولید'], ['#/cutting', '✂', 'برنامه برش'], ['#/offcuts', '▦', 'ته‌برش‌ها'], ['#/search', '⌕', 'جستجو'], ['#/scan?pick', '⌁', 'انتخاب ایستگاه'],
-        hasRole('office') ? ['#/orders', '☰', 'سفارش‌ها'] : null].filter(x => x && (x[0] !== '#/insights' || hasRole('office'))).map(([href, ico, label]) =>
+        hasRole('office') ? ['#/orders', '☰', 'سفارش‌ها'] : null, hasRole('manager') ? ['#/cameras', '◉', 'دوربین‌ها'] : null].filter(x => x && (x[0] !== '#/insights' || hasRole('office'))).map(([href, ico, label]) =>
         h('button', { class: 'station-btn', onclick: () => go(href) }, h('div', { class: 'ico' }, ico), h('b', null, label)))));
 
     const theme = (() => { try { return localStorage.getItem('fj_theme') || 'auto'; } catch (e) { return 'auto'; } })();
@@ -113,6 +113,40 @@ export default async function settings() {
           h('b', { style: { flex: 1 } }, t.name), h('span', { class: 'badge' }, t.scope === 'read' ? 'فقط خواندن' : 'خواندن + پیشنهاد'),
           h('span', { class: 'muted small' }, t.last_used ? 'آخرین استفاده ' + ago(t.last_used) : 'استفاده نشده'),
           t.active ? h('button', { class: 'btn ghost sm', onclick: async () => { await api('/api/admin/tokens/' + t.id + '/revoke', { method: 'POST' }); load(); } }, 'باطل') : h('span', { class: 'muted small' }, 'باطل شده')))) : null));
+
+      const cam = await api('/api/cameras');
+      const cs = cam.settings;
+      const namesText = Object.entries(cs.names || {}).map(([k, v]) => k + ' = ' + v).join('\n');
+      const camForm = {
+        brand: h('select', null, [['hikvision', 'Hikvision / HiLook / OEM'], ['dahua', 'Dahua'], ['custom', 'دیگر (مسیر دستی)']].map(([v, l]) => h('option', { value: v, selected: cs.brand === v }, l))),
+        host: h('input', { value: cs.host || '', placeholder: '192.168.1.64', dir: 'ltr', inputmode: 'decimal' }),
+        port: h('input', { value: String(cs.port || 80), dir: 'ltr', inputmode: 'numeric' }),
+        user: h('input', { value: cs.user || '', dir: 'ltr', autocomplete: 'off' }),
+        password: h('input', { type: 'password', placeholder: cs.has_password ? '•••••• (برای تغییر بنویسید)' : '', dir: 'ltr', autocomplete: 'new-password' }),
+        channels: h('input', { value: String(cs.channels || 32), dir: 'ltr', inputmode: 'numeric' }),
+        hidden: h('input', { value: (cs.hidden || []).join(', '), dir: 'ltr', placeholder: 'مثلاً 29, 30' }),
+        names: h('textarea', { rows: 6, placeholder: '1 = میز برش\n2 = کوره\n3 = درب ورودی' }, namesText),
+      };
+      const field = (label, input) => h('label', { class: 'field' }, h('span', null, label), input);
+      el.appendChild(h('div', { class: 'card' },
+        h('div', { class: 'card-h' }, h('h3', null, 'دوربین‌ها (دستگاه ضبط / NVR)'), h('button', { class: 'btn sm', onclick: () => go('#/cameras') }, '◉ دیدن دوربین‌ها')),
+        h('p', { class: 'muted small' }, 'فقط شبکه داخلی. روی دستگاه ضبط یک کاربر جدید فقط با اجازه «Live View / مشاهده زنده» بسازید (نه admin) و اینجا وارد کنید. رمز فقط روی سرور کارخانه می‌ماند و به مرورگر یا لندن فرستاده نمی‌شود.'),
+        h('div', { class: 'form' },
+          field('نوع دستگاه', camForm.brand), field('آدرس IP دستگاه ضبط', camForm.host), field('پورت وب (معمولاً 80)', camForm.port),
+          field('نام کاربری (فقط مشاهده)', camForm.user), field('رمز', camForm.password), field('تعداد کانال', camForm.channels),
+          field('کانال‌های پنهان (خالی/بی‌استفاده)', camForm.hidden), field('نام هر دوربین (هر خط: شماره = نام)', camForm.names),
+          h('button', { class: 'btn primary', onclick: async () => {
+            const names = {};
+            for (const line of toLatin(camForm.names.value).split('\n')) {
+              const m = line.match(/^\s*(\d+)\s*[=:]\s*(.+?)\s*$/);
+              if (m) names[m[1]] = m[2];
+            }
+            const body = { brand: camForm.brand.value, host: toLatin(camForm.host.value).trim(), port: toLatin(camForm.port.value), user: camForm.user.value.trim(),
+              channels: toLatin(camForm.channels.value), names,
+              hidden: toLatin(camForm.hidden.value).split(/[^0-9]+/).filter(Boolean).map(Number) };
+            if (camForm.password.value) body.password = camForm.password.value;
+            try { await api('/api/cameras/settings', { method: 'POST', body }); toast('ذخیره شد', 'success'); load(); } catch (e) { toast(e.message, 'error'); }
+          } }, 'ذخیره'))));
 
       const ow = (await api('/api/optyway/settings')).settings;
       const sample = { w: 1250, h: 800, qty: 1, label: 'TEST-01', order: '1001', customer: '', thickness: 6, glass: '', n: 1 };

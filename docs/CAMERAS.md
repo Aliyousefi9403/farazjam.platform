@@ -21,8 +21,14 @@ NVR ─RTSP─► recorder (ffmpeg, factory LAN) ─► motion/event detector (Y
                                          └─► gate camera → plate reader → relay (only family plates open)
 ```
 
+## Status
+- **Done:** live view in the app (`#/cameras`, manager+), NVR settings in Settings (admin), vision agent (`agents/vision/`) posting people/vehicles/busy per camera every minute, after-hours alerts, dataset collection for training.
+- **Setup:** on the NVR create a user with Live View only. Settings → دوربین‌ها: brand, IP, port 80, that user, number of channels, names. On the GPU PC: `pip install ultralytics pillow` (+ CUDA PyTorch), copy `agents/vision/vision.example.json` to `vision.json`, set `platform_url` and a `suggest` key, run `python vision_agent.py --once`, then without `--once`.
+- **Bandwidth:** sub-stream JPEGs (~30-80 KB) x 32 cameras every 10 s is about 1-2 Mbit/s; the factory upload measured ~8.8 Mbit/s.
+- **Not reliable from CCTV:** counting individual glass sheets in a stack or measuring thickness. Stock comes from the platform; cameras check activity.
+
 ## Phases
-1. **Live view in the app**: snapshots/HLS from the NVR on the dashboard (LAN only).
+1. **Live view in the app**: snapshots from the NVR (LAN only). Done.
 2. **Highlights**: detect furnace door opening, glass coming off the furnace, loading trucks; keep 10–20 s clips in 4K; daily reel suggestions in the platform's suggestions inbox.
 3. **Size measurement**: overhead camera above the cutting table, calibrated. Compare measured size with the piece's QR code; warn on mismatch > 2 mm. Accuracy depends on camera height and resolution, so test first.
 4. **Gate ANPR**: separate dedicated ANPR camera + relay board; whitelist in the platform; a log of every open.

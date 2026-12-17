@@ -24,7 +24,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from . import admin, auth, domain, insights, optyway
+from . import admin, auth, cameras, domain, insights, optyway
 from .db import Database
 
 log = logging.getLogger("farazjam.http")
@@ -440,6 +440,58 @@ def api_batch_optyway_send(req):
     path = optyway.write_file(b, s)
     log.info("optyway file written: %s", path)
     return {"ok": True, "path": path}
+
+
+# --------------------------------------------------------------------------- #
+# Cameras (NVR snapshots, read-only) and vision observations
+# --------------------------------------------------------------------------- #
+
+
+def _camera_call(fn):
+    try:
+        return fn()
+    except cameras.CameraError as e:
+        raise HttpError(e.status, e.message)
+
+
+@route("GET", "/api/cameras", role="manager")
+def api_cameras(req):
+    with req.db.read() as conn:
+        s = cameras.load_settings(conn)
+        obs = cameras.latest_observations(conn)
+    return {"settings": cameras.public_settings(s), "channels": cameras.channel_list(s), "observations": obs}
+
+
+@route("GET", "/api/cameras/{ch}/snapshot.jpg", role="manager")
+def api_camera_snapshot(req):
+    ch = req.int_param("ch")
+    with req.db.read() as conn:
+        s = cameras.load_settings(conn)
+    body = _camera_call(lambda: cameras.snapshot(s, ch))
+    return Raw(body, "image/jpeg")
+
+
+@route("GET", "/api/cameras/{ch}/hourly", role="manager")
+def api_camera_hourly(req):
+    with req.db.read() as conn:
+        return {"items": cameras.hourly(conn, req.int_param("ch"), min(int(req.q("hours", 24)), 24 * 14))}
+
+
+@route("POST", "/api/cameras/settings", role="admin", write=True)
+def api_camera_settings(req):
+    with req.db.write() as conn:
+        s = _camera_call(lambda: cameras.save_settings(conn, req.json()))
+        domain.log_activity(conn, req.user["id"], "admin", "تنظیمات دوربین‌ها تغییر کرد")
+    return {"settings": cameras.public_settings(s), "channels": cameras.channel_list(s)}
+
+
+@route("POST", "/api/cameras/observations", role="office", write=True)
+def api_camera_observations(req):
+    data = req.json()
+    source = req.user.get("agent") if isinstance(req.user, auth.TokenUser) else req.user["username"]
+    with req.db.write() as conn:
+        n = _camera_call(lambda: cameras.add_observations(conn, source or "agent", data.get("items")))
+    return {"saved": n}
 
 
 @route("GET", "/api/optyway/settings", role="office")
@@ -909,8 +961,12 @@ class Handler(BaseHTTPRequestHandler):
             if agent is None:
                 self._send_json(401, {"error": "کلید دسترسی نامعتبر است", "code": "auth"})
                 return 401
-            allowed_write = path == "/api/suggestions" and method == "POST" and agent["scope"] == "suggest"
-            if (method != "GET" and not allowed_write) or role is None or ROLE_RANK[role] > ROLE_RANK["office"]:
+            allowed_write = (path in ("/api/suggestions", "/api/cameras/observations") and method == "POST"
+                             and agent["scope"] == "suggest")
+            # The vision agent may read camera snapshots (the human camera screen is manager-only).
+            camera_read = method == "GET" and (path == "/api/cameras" or path.startswith("/api/cameras/"))
+            if (method != "GET" and not allowed_write) or role is None or (
+                    ROLE_RANK[role] > ROLE_RANK["office"] and not camera_read):
                 self._send_json(403, {"error": "این کلید فقط اجازه خواندن و ثبت پیشنهاد دارد"})
                 return 403
             req = Request(app, self, method, path, query, body, agent, None, params)
@@ -958,6 +1014,8 @@ class Handler(BaseHTTPRequestHandler):
             result, status = {"error": str(e) or "مقدار نامعتبر"}, 400
         if isinstance(result, Raw):
             headers = {}
+            if result.content_type == "image/jpeg":
+                headers["Cache-Control"] = "no-store"
             if result.filename:
                 headers["Content-Disposition"] = 'attachment; filename="%s"' % result.filename
             self._send(status, result.body, result.content_type, headers, method == "HEAD")

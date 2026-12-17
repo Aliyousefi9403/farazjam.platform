@@ -20,6 +20,7 @@ Production tracking for a tempered-glass factory in Tehran (Faraz Jam). The UI i
 - `app/optyway.py`: bridge to Opty-Way on the cutting PC without installing anything there. (1) keyboard-wedge QR codes: a USB scanner on the cutting PC types each row (`{w}{TAB}{h}{TAB}{qty}{TAB}{label}{ENTER}`, template editable in Settings, stored in `meta.optyway`); (2) an import text file with a configurable layout, downloadable or written to a shared folder. UI: `#/print/opty/{batch}`.
 - `printing/`: automatic label printing without installing anything. `print_office.py watch` (office PC) renders a 60x40 mm 1-bit bitmap per new piece with headless Edge (`label.js` + `web/vendor/qrcode.js`, payloads from `domain.labels`) into a shared folder; `Sony.ps1` (Windows 7 laptop with the TSC TE200 on USB) prints each file and moves it to `printed/`.
 - `tools/sepidar-customers.ps1`: read-only customer export from Sepidar (`localhost\SEPIDAR`, databases Sepidar01/02, `GNR.Party` + `ACC.DL` + `SLS.Invoice`) to CSV for Settings → customer import.
+- `app/cameras.py`: read-only NVR snapshots (Hikvision ISAPI `/ISAPI/Streaming/channels/{ch}02/picture` with fallback to `01`, Dahua, or a custom path; digest/basic auth; private LAN IPs only; 2 s cache; max 4 parallel NVR requests). Settings in `meta.cameras`; the password is never returned to the browser or agents. `camera_obs` (migration v3) holds what the vision agent sees (people, vehicles, busy %), kept 14 days. UI `#/cameras` (manager+), settings card for admins. Agent keys with scope `suggest` may GET `/api/cameras*` and POST `/api/cameras/observations`.
 - `app/insights.py`: the smart layer, computed from `piece_events`: stage durations, order ETA forecast and at-risk flag, fill suggestions for a batch, queue yield, customers, breakage, Persian daily brief. `run_rules()` (hourly from `run.py`) writes deduped items into `suggestions`.
 - `app/server.py`: `ThreadingHTTPServer`, `@route(method, pattern, role, write)` decorators, JSON errors, static files with ETag, CSRF via the `X-FJ-Client: 1` header, session cookie `fj_session`.
 - `app/seed.py`: demo data generated through the domain functions with a moved clock (`domain.CLOCK`).
@@ -28,6 +29,7 @@ Production tracking for a tempered-glass factory in Tehran (Faraz Jam). The UI i
 - `web/js/views/*.js`: one module per screen. Each default-exports `async (ctx) => ({ el, refresh?, destroy?, mounted? })`.
 
 ## Agents
+`agents/vision/vision_agent.py` runs on the GPU PC (ultralytics YOLO + Pillow, pip allowed there): it pulls snapshots through the platform (never the NVR directly), posts per-minute observations, raises after-hours suggestions, and can save frames into a dataset for training factory-specific models.
 `agents/` is a separate standard-library package that runs on another machine (laptop now, London GPU later). It reads `/api/agent/snapshot` and posts to `/api/suggestions`. LLM = local Ollama only (sanctions: no US cloud AI for the factory's operations). Agents **draft only**; a human approves in the insights screen.
 
 ## Domain model

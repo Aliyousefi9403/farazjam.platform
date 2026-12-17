@@ -269,7 +269,23 @@ CREATE INDEX ix_suggestions_status ON suggestions(status, created_at);
 CREATE UNIQUE INDEX ux_suggestions_dedupe ON suggestions(dedupe_key) WHERE dedupe_key IS NOT NULL AND status = 'pending'
 """
 
-MIGRATIONS = [SCHEMA_V1, SCHEMA_V2]
+# v3: what the vision agent (London GPU) sees on each camera: people, vehicles, how busy.
+SCHEMA_V3 = """
+CREATE TABLE camera_obs (
+    id        INTEGER PRIMARY KEY,
+    ch        INTEGER NOT NULL,
+    ts        TEXT NOT NULL,
+    people    INTEGER,
+    vehicles  INTEGER,
+    busy      INTEGER,
+    data      TEXT,
+    source    TEXT
+);
+CREATE INDEX ix_camera_obs_ch ON camera_obs(ch, ts);
+CREATE INDEX ix_camera_obs_ts ON camera_obs(ts)
+"""
+
+MIGRATIONS = [SCHEMA_V1, SCHEMA_V2, SCHEMA_V3]
 
 
 def _migrate(conn: sqlite3.Connection) -> None:

@@ -1,0 +1,15 @@
+{
+  "platform_url": "http://192.168.1.196:8000",
+  "token": "fjk_paste_a_suggest_key_from_Settings_here",
+  "model": "yolo11m.pt",
+  "confidence": 0.35,
+  "interval_seconds": 10,
+  "post_every_seconds": 60,
+  "parallel_fetch": 4,
+  "channels": null,
+  "quiet_hours": [22, 6],
+  "zones": {
+    "1": [[0.2, 0.3], [0.8, 0.3], [0.8, 0.95], [0.2, 0.95]]
+  },
+  "dataset": { "dir": "dataset", "every_minutes": 10 }
+}

@@ -11,3 +11,7 @@ printing/sony-folder.txt
 tools/sepidar-customers-*.csv
 tools/sepidar-structure.txt
 fj-token.txt
+agents/agents.json
+agents/vision/vision.json
+agents/vision/dataset/
+*.pt
